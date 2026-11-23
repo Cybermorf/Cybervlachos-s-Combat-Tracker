@@ -1069,6 +1069,7 @@
       mk('Shadow Mastiff', 'enemy', { init: 13, hp: 33, hpMax: 33, ac: 12, size: 'Medium' })
     ];
     c.combat.combatants = list;
+    list.forEach(function(cb) { try { ensureCombatantTurnState(cb, null); } catch (e) {} });
     c.combat.round = 1;
     c.combat.turnIndex = 0;
     c.combat.selectedIndex = 0;
@@ -3697,6 +3698,18 @@ function beginCombatantTurn(cb, ch) {
     if (cb.objectInteractUsed == null) cb.objectInteractUsed = false;
     if (cb.reactionUsed == null) cb.reactionUsed = false;
     if (cb.turnPhase == null) cb.turnPhase = 'ready'; // ready | active | ended
+    // Legendary resistance for any legendary creature, not only the L20 test roster
+    try {
+      const leg = !!(cb.legendary || (ch && (ch.legendary || ch.legendaryActions || ch.legendary_actions)));
+      if (leg) {
+        cb.legendary = true;
+        if (cb.legendaryResistMax == null) {
+          const m = Number(ch && (ch.legendaryResistMax != null ? ch.legendaryResistMax : ch.legendaryResist));
+          cb.legendaryResistMax = m > 0 ? m : 3;
+        }
+        if (cb.legendaryResist == null) cb.legendaryResist = cb.legendaryResistMax;
+      }
+    } catch (e) {}
 
     if (ch && typeof classResourcesForCharacter === 'function') {
       const pools = classResourcesForCharacter(ch) || [];
@@ -8454,6 +8467,7 @@ function parseAttackLines(ch) {
       if (row.legendaryResist != null) row.legendaryResist = Number(row.legendaryResist) || 0;
       if (row.legendaryResistMax != null) row.legendaryResistMax = Number(row.legendaryResistMax) || 0;
     } catch (e) {}
+    try { ensureCombatantTurnState(row, n); } catch (e) {}
     return row;
   }
 
@@ -14010,7 +14024,7 @@ function parseAttackLines(ch) {
 
   function combatantFromCharacter(ch, side) {
     const dexMod = Math.floor(((ch.dex || 10) - 10) / 2);
-    return {
+    var row = {
       id: uid(),
       charId: ch.id,
       name: ch.name,
@@ -14037,6 +14051,8 @@ function parseAttackLines(ch) {
       concentrating: false,
       combatLog: []
     };
+    try { ensureCombatantTurnState(row, ch); } catch (e) {}
+    return row;
   }
 
   function combatantFromBestiary(b, side) {
@@ -14056,7 +14072,7 @@ function parseAttackLines(ch) {
     var lr = b.legendaryResist != null ? Number(b.legendaryResist)
       : (b.legendaryResistance != null ? Number(b.legendaryResistance)
       : (legendary ? (Number(b.cr) >= 13 ? 3 : 1) : null));
-    return {
+    var row = {
       id: uid(),
       sourceId: null,
       bestiaryName: b.n,
@@ -14079,6 +14095,8 @@ function parseAttackLines(ch) {
       legendaryResistMax: lr,
       notes: `CR ${b.cr} · ${b.o || ''} · ${b.w || ''} · ${size}`
     };
+    try { ensureCombatantTurnState(row, b); } catch (e) {}
+    return row;
   }
 
   function addBestiaryToCombat(b) {
@@ -18141,6 +18159,107 @@ function escapeHtml(str) {
     }
     return false;
   }
+
+  function rollDiceFormula(expr) {
+    const s = String(expr || '0').toLowerCase().replace(/\s+/g, '');
+    let total = 0;
+    const bits = [];
+    const re = /([+-]?)(\d+d\d+|\d+)/g;
+    let m, any = false;
+    while ((m = re.exec(s))) {
+      any = true;
+      const sign = m[1] === '-' ? -1 : 1;
+      if (m[2].indexOf('d') !== -1) {
+        const parts = m[2].split('d');
+        const n = Math.max(1, Math.min(40, Number(parts[0]) || 1));
+        const d = Math.max(1, Math.min(100, Number(parts[1]) || 1));
+        const rolls = [];
+        let sub = 0;
+        for (let i = 0; i < n; i++) {
+          const r = 1 + Math.floor(Math.random() * d);
+          rolls.push(r);
+          sub += r;
+        }
+        total += sign * sub;
+        bits.push((sign < 0 ? '-' : '+') + n + 'd' + d + ' [' + rolls.join(',') + ']');
+      } else {
+        total += sign * Number(m[2]);
+        bits.push((sign < 0 ? '-' : '+') + m[2]);
+      }
+    }
+    if (!any) return { total: Math.max(0, Number(s) || 0), text: s || '0' };
+    return { total: Math.max(0, total), text: bits.join(' ') + ' = ' + Math.max(0, total) };
+  }
+
+  function combatantSaveMod(cb, ability) {
+    const key = String(ability || '').toLowerCase();
+    let score = cb && cb[key];
+    if (score == null) {
+      try {
+        const ch = typeof resolveCharacterForCombatant === 'function' ? resolveCharacterForCombatant(cb) : null;
+        if (ch && ch[key] != null) score = ch[key];
+      } catch (e) {}
+    }
+    score = Number(score);
+    if (!score) score = 10;
+    return Math.floor((score - 10) / 2);
+  }
+
+  function combatantsInAoe(map) {
+    const ids = typeof tokenIdsInAoe === 'function' ? tokenIdsInAoe(map) : [];
+    const c = typeof getActive === 'function' ? getActive() : null;
+    const combat = c && typeof getCombat === 'function' ? getCombat(c) : null;
+    if (!combat) return [];
+    const want = {};
+    ids.forEach(function(id) { want[String(id)] = true; });
+    return (combat.combatants || []).filter(function(cb, i) {
+      const id = cb.id != null ? String(cb.id) : String(i);
+      return want[id] || (cb.charId && want[String(cb.charId)]) || (cb.sourceId && want[String(cb.sourceId)]);
+    });
+  }
+
+  function applyAoeEffect() {
+    if (typeof isPlayerRole === 'function' && isPlayerRole()) { toast('Only the DM applies area effects'); return; }
+    const map = getCombatMap();
+    if (!map || !map.aoe) { toast('Draw an AoE first'); return; }
+    const targets = combatantsInAoe(map);
+    if (!targets.length) { toast('No tokens in the area'); return; }
+    const formula = (document.getElementById('map-aoe-formula') || {}).value || '8d6';
+    const mode = (document.getElementById('map-aoe-mode') || {}).value || 'damage';
+    const saveAb = (document.getElementById('map-aoe-save') || {}).value || '';
+    const dc = parseInt((document.getElementById('map-aoe-dc') || {}).value, 10) || 15;
+    const half = !!(document.getElementById('map-aoe-half') && document.getElementById('map-aoe-half').checked);
+    const rolled = rollDiceFormula(formula);
+    const shape = (map.aoe.shape || 'area') + ' ' + (map.aoe.ft || '') + ' ft';
+    targets.forEach(function(cb) {
+      try { ensureCombatantTurnState(cb, null); } catch (e) {}
+      if (mode === 'heal') {
+        applyHealToCombatant(cb, rolled.total);
+        try { appendSharedCombatLog(cb.name + ' heals ' + rolled.total + ' (' + rolled.text + ')'); } catch (e) {}
+        return;
+      }
+      let amount = rolled.total;
+      let note = '';
+      if (saveAb) {
+        const mod = combatantSaveMod(cb, saveAb);
+        const d20 = 1 + Math.floor(Math.random() * 20);
+        const total = d20 + mod;
+        const ok = total >= dc;
+        note = saveAb.toUpperCase() + ' save ' + d20 + (mod >= 0 ? '+' : '') + mod + '=' + total + ' vs DC ' + dc + (ok ? ' success' : ' fail');
+        if (ok && half) amount = Math.floor(rolled.total / 2);
+        else if (ok) amount = 0;
+      }
+      if (amount > 0) applyDamageToCombatant(cb, amount, {});
+      try { appendSharedCombatLog(cb.name + ' takes ' + amount + ' (' + rolled.text + ')' + (note ? ' — ' + note : '')); } catch (e) {}
+    });
+    try { save(); } catch (e) {}
+    try { broadcastVttState('aoe-apply'); } catch (e) {}
+    try { renderCombat(); } catch (e) {}
+    try { renderMapRoster(); } catch (e) {}
+    try { paintMapFrame(); } catch (e) {}
+    toast(mode === 'heal' ? ('Healed ' + targets.length + ' for ' + rolled.total) : ('AoE ' + shape + ' — ' + rolled.text + ' on ' + targets.length));
+  }
+
   function tokenIdsInAoe(map) {
     if (!map.aoe) return [];
     const a = map.aoe;
@@ -19029,6 +19148,9 @@ getElementById('map-clear-aoe')?.addEventListener('click', () => {
         } catch (e) {}
       });
     }
+    document.getElementById('map-apply-aoe-effect')?.addEventListener('click', () => {
+      try { applyAoeEffect(); } catch (e) { console.warn(e); toast('AoE apply failed'); }
+    });
     document.getElementById('map-apply-aoe-targets')?.addEventListener('click', () => {
       const map = getCombatMap();
       if (!map || !map.aoe) { toast('Draw an AoE first'); return; }

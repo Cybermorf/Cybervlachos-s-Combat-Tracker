@@ -333,6 +333,23 @@
             </select>
           </div>
           <button type="button" class="btn primary" id="map-apply-aoe-targets">Select targets in AoE</button>
+          <input type="text" id="map-aoe-formula" value="8d6" title="Dice, one roll for the area" style="width:4.5rem" />
+          <select id="map-aoe-mode" title="Damage or healing">
+            <option value="damage">Damage</option>
+            <option value="heal">Heal</option>
+          </select>
+          <select id="map-aoe-save" title="Saving throw">
+            <option value="">No save</option>
+            <option value="str">STR</option>
+            <option value="dex" selected>DEX</option>
+            <option value="con">CON</option>
+            <option value="int">INT</option>
+            <option value="wis">WIS</option>
+            <option value="cha">CHA</option>
+          </select>
+          <input type="number" id="map-aoe-dc" min="1" max="30" value="15" title="Save DC" style="width:3.2rem" />
+          <label class="muted small" title="Successful save takes half damage"><input type="checkbox" id="map-aoe-half" checked> Half</label>
+          <button type="button" class="btn primary" id="map-apply-aoe-effect">Apply AoE</button>
           <button type="button" class="btn secondary" id="map-clear-aoe" title="Clear AoE shapes and the range ruler">Clear AoE / Ruler</button>
           <button type="button" class="btn primary" id="vtt-create-room" title="Create VTT room">VTT Room</button>
           <input type="text" id="vtt-room-code" placeholder="Room" maxlength="8" style="width:5rem;text-transform:uppercase">
