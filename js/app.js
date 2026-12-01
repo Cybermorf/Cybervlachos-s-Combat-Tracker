@@ -2838,7 +2838,7 @@ function requestMapVideoFromPeers() {
     if (existing) existing.remove();
     var el = document.createElement('div');
     el.id = 'rx-prompt-toast';
-    el.style.cssText = 'position:fixed;bottom:1.25rem;left:50%;transform:translateX(-50%);z-index:99999;background:#1a1a22;border:1px solid #c4a35a;border-radius:8px;padding:0.65rem 0.9rem;display:flex;gap:0.5rem;align-items:center;box-shadow:0 8px 24px rgba(0,0,0,0.45);color:#efe6d6;font-size:0.9rem;';
+    el.style.cssText = 'position:fixed;bottom:1.25rem;left:50%;transform:translateX(-50%);z-index:99999;background:#0e1c16;border:1px solid #3dbe8a;border-radius:8px;padding:0.65rem 0.9rem;display:flex;gap:0.5rem;align-items:center;box-shadow:0 8px 24px rgba(0,0,0,0.45);color:#efe6d6;font-size:0.9rem;';
     el.innerHTML = '<span>Reaction available: <strong>' + (typeof escapeHtml === 'function' ? escapeHtml(name) : name) + '</strong></span>' +
       '<button type="button" class="btn primary btn-tiny" id="rx-use-btn">Use reaction</button>' +
       '<button type="button" class="btn ghost btn-tiny" id="rx-dismiss-btn">Dismiss</button>';
@@ -3025,7 +3025,7 @@ function offerOpportunityAttackPrompt(attacker, mover) {
     if (old) old.remove();
     var el = document.createElement('div');
     el.id = id;
-    el.style.cssText = 'position:fixed;bottom:1.25rem;left:50%;transform:translateX(-50%);z-index:99999;background:#1a1a22;border:1px solid #c45;border-radius:8px;padding:0.65rem 0.9rem;display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;box-shadow:0 8px 24px rgba(0,0,0,0.45);color:#efe6d6;font-size:0.9rem;max-width:92vw;';
+    el.style.cssText = 'position:fixed;bottom:1.25rem;left:50%;transform:translateX(-50%);z-index:99999;background:#0e1c16;border:1px solid #c45;border-radius:8px;padding:0.65rem 0.9rem;display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;box-shadow:0 8px 24px rgba(0,0,0,0.45);color:#efe6d6;font-size:0.9rem;max-width:92vw;';
     el.innerHTML = '<span><strong>' + (typeof escapeHtml === 'function' ? escapeHtml(aName) : aName) + '</strong> may take an Opportunity Attack vs <strong>' +
       (typeof escapeHtml === 'function' ? escapeHtml(mName) : mName) + '</strong></span>' +
       '<button type="button" class="btn primary btn-tiny" data-oa="use">Use reaction (OA)</button>' +
@@ -11146,7 +11146,7 @@ function parseAttackLines(ch) {
               <button type="button" class="btn secondary combat-qhp-btn" id="cd-temp" title="Temp HP">Temp HP</button>
             </div>
             <div class="muted small" style="margin-top:0.25rem">Temp HP: <strong id="cd-temphp-val">${cb.tempHp || 0}</strong>
-              ${cb.concentrating ? ' · <span style="color:#c4a35a">Concentrating</span>' : ''}</div>
+              ${cb.concentrating ? ' · <span style="color:#3dbe8a">Concentrating</span>' : ''}</div>
           </div>
           ${typeof combatAttacksBudgetHtml === 'function' ? combatAttacksBudgetHtml(cb, (typeof partyChar !== 'undefined' && partyChar) ? partyChar : (typeof _ch !== 'undefined' ? _ch : null)) : ''}
           ${typeof combatResourcesHtml === 'function' ? combatResourcesHtml(cb) : ''}
@@ -15728,7 +15728,7 @@ function escapeHtml(str) {
     el.innerHTML = list.map(function(cb) {
       var init = cb.init != null ? cb.init : (cb.initiative != null ? cb.initiative : '—');
       var side = String(cb.side || '').toLowerCase();
-      var col = (side === 'enemy' || side === 'villain') ? '#c45' : (side === 'ally' ? '#6a8' : '#c4a35a');
+      var col = (side === 'enemy' || side === 'villain') ? '#c45' : (side === 'ally' ? '#6a8' : '#3dbe8a');
       var on = String(cb.id) === String(curId);
       var name = (cb.name || '?');
       if (name.length > 12) name = name.slice(0, 11) + '…';
@@ -17733,7 +17733,7 @@ function escapeHtml(str) {
         ctx.drawImage(tokImg, x - dw / 2, y - dh / 2, dw, dh);
         ctx.restore();
         // Outer ring — enemy red / ally gold / pc green-tinted
-        const ring = isEnemy ? '#c23b22' : (isAlly ? '#c4a35a' : '#2d6a4f');
+        const ring = isEnemy ? '#c23b22' : (isAlly ? '#3dbe8a' : '#2d6a4f');
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.strokeStyle = ring;
@@ -18054,7 +18054,7 @@ function escapeHtml(str) {
       const w = canvas.clientWidth || 900, h = canvas.clientHeight || 600;
       if (canvas.width !== w) canvas.width = w;
       if (canvas.height !== h) canvas.height = h;
-      ctx.fillStyle = '#1a1a22';
+      ctx.fillStyle = '#0e1c16';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       try { drawMapOverlays(ctx, canvas, map, 1); } catch (e) {}
       if (status) status.textContent = map.fogEnabled ? 'FoW on (no map image yet)' : 'No map image — import one';
@@ -19663,7 +19663,7 @@ function paintMapFrame() {
         if (videoEl && videoEl.videoWidth) {
           try { ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height); } catch (e) {}
         } else {
-          ctx.fillStyle = '#1a1a22';
+          ctx.fillStyle = '#0e1c16';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
         }
       } else if (map.imageDataUrl) {
@@ -19677,11 +19677,11 @@ function paintMapFrame() {
         if (window.__mapStaticImg && window.__mapStaticImg.complete && window.__mapStaticImg.naturalWidth) {
           try { ctx.drawImage(window.__mapStaticImg, 0, 0, canvas.width, canvas.height); } catch (e) {}
         } else {
-          ctx.fillStyle = '#1a1a22';
+          ctx.fillStyle = '#0e1c16';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
         }
       } else {
-        ctx.fillStyle = '#1a1a22';
+        ctx.fillStyle = '#0e1c16';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
       }
       try {
