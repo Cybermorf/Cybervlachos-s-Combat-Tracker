@@ -3957,7 +3957,11 @@ function beginCombatantTurn(cb, ch) {
       const name = typeof spellLabelName === 'function' ? spellLabelName(label) : String(label || '').trim();
       if (!name || /^\[object object\]$/i.test(name)) return;
       const sp = lookupSpellByName(name);
-      const displayName = sp ? sp.name : name.replace(/\s*\(\d+\w*\)\s*$/, '').trim();
+      let displayName = sp ? sp.name : name.replace(/\s*\(\d+\w*\)\s*$/, '').trim();
+      displayName = String(displayName || '').replace(/\s+/g, ' ').trim();
+      if (/[a-z][A-Z]/.test(displayName)) {
+        displayName = displayName.toLowerCase().replace(/\b[\w\u2019']+/g, function(w){ return w.charAt(0).toUpperCase() + w.slice(1); });
+      }
       const dedupeKey = (sp && sp.id) ? String(sp.id).toLowerCase() : displayName.toLowerCase().replace(/\s+/g, ' ');
       if (seen.has(dedupeKey)) return;
       seen.add(dedupeKey);
@@ -3989,10 +3993,40 @@ function beginCombatantTurn(cb, ch) {
     (typeof splitSpellNames === 'function' ? splitSpellNames(ch.knownSpells) : []).forEach(s => add(s, 'spell'));
     (typeof splitSpellNames === 'function' ? splitSpellNames(ch.preparedSpells) : []).forEach(s => add(s, 'spell'));
     (typeof splitSpellNames === 'function' ? splitSpellNames(ch.spellList) : []).forEach(s => add(s, 'spell'));
-    (ch.spellIds || []).forEach(id => {
+    const idRaw = ch.spellIds;
+    const idList = Array.isArray(idRaw) ? idRaw : String(idRaw || '').split(/[,;]+/);
+    idList.forEach(id => {
+      id = String(id || '').trim();
+      if (!id) return;
       const sp = (window.SPELLS || []).find(x => x.id === id || x.name === id);
       if (sp) add(sp.name, sp.level === 0 ? 'cantrip' : 'spell');
     });
+    if (!out.length) {
+      const alias = { priest: 'Cleric', 'moon guardian': 'Druid', 'eldritch knight': 'Wizard', 'arcane trickster': 'Wizard' };
+      const names = [];
+      try {
+        const lv = typeof normalizeClassLevels === 'function' ? normalizeClassLevels(ch) : (ch.classes || []);
+        (lv || []).forEach(c => { if (c && (c.name || c.class)) names.push(String(c.name || c.class)); });
+      } catch (e) {}
+      if (!names.length && ch.class) names.push(String(ch.class));
+      if (!names.length && ch.className) names.push(String(ch.className));
+      const want = new Set();
+      names.forEach(n => { want.add(n.toLowerCase()); const a = alias[n.toLowerCase()]; if (a) want.add(a.toLowerCase()); });
+      let maxSlot = 9;
+      try {
+        const maxes = typeof getMulticlassSpellSlotMaxes === 'function' ? getMulticlassSpellSlotMaxes(ch) : null;
+        const keys = maxes ? Object.keys(maxes).map(Number).filter(L => Number(maxes[L]) > 0) : [];
+        if (keys.length) maxSlot = Math.max.apply(null, keys);
+      } catch (e) {}
+      (window.SPELLS || []).forEach(sp => {
+        const lvl = Number(sp.level) || 0;
+        if (lvl > maxSlot && lvl > 0) return;
+        const cls = sp.classes || [];
+        if (!want.size || cls.some(c => want.has(String(c).toLowerCase()))) {
+          if (want.size) add(sp.name, lvl === 0 ? 'cantrip' : 'spell');
+        }
+      });
+    }
     out.sort((a, b) => (a.level - b.level) || a.name.localeCompare(b.name));
     return out;
   }
@@ -8427,7 +8461,16 @@ function parseAttackLines(ch) {
       notes: n.attacks || '',
       attacks: n.attacks || '',
       cantrips: n.cantrips || '',
-      spells: n.spells || '',
+      spells: n.spells || n.preparedSpells || '',
+      preparedSpells: n.preparedSpells || '',
+      knownSpells: n.knownSpells || '',
+      spellList: n.spellList || '',
+      spellIds: n.spellIds || [],
+      spellPrepMode: n.spellPrepMode || '',
+      class: n.class || '',
+      classes: n.classes || [],
+      subclass: n.subclass || '',
+      level: n.level || 1,
       isUmbrarian: !!n.isUmbrarian,
       umbrarianStage: n.umbrarianStage || '',
       shard: n.shard || '',
@@ -9117,9 +9160,17 @@ function parseAttackLines(ch) {
     }
     const attackerName = (cb && cb.name) || 'Attacker';
     const logLines = [];
+    window.__pendingHalfSaves = [];
     packs.forEach(({ target }) => {
-      let amt = typeof computeAppliedDamage === 'function' ? computeAppliedDamage(total, target, { half: halfBox }) : total;
-      if (halfBox && typeof computeAppliedDamage !== 'function') amt = Math.floor(total / 2);
+      if (halfBox && typeof isPlayerCombatant === 'function' && isPlayerCombatant(target)) {
+        window.__pendingHalfSaves.push(target);
+        return;
+      }
+      if (halfBox && typeof autoNpcHalfSave === 'function') target.__saveHalf = autoNpcHalfSave(target, (document.getElementById('cr-save-ability') || {}).value || 'dex', parseInt((document.getElementById('cr-dc') || {}).value, 10) || 15);
+      else target.__saveHalf = false;
+      const dmgType = (document.getElementById('cr-dmg-type') || {}).value || '';
+      const savedHalf = !!(halfBox && target.__saveHalf);
+      let amt = typeof computeAppliedDamage === 'function' ? computeAppliedDamage(total, target, { half: savedHalf, dmgType: dmgType }) : (savedHalf ? Math.floor(total / 2) : total);
       let left = amt;
       const temp = Number(target.tempHp) || 0;
       if (temp > 0) {
@@ -9131,7 +9182,7 @@ function parseAttackLines(ch) {
       target.hp = Math.max(0, beforeHp - left);
       // Public log: never reveal current/max HP (FoW / hide-HP)
       const line = attackerName + ' deals ' + amt + ' damage to ' + (target.name || 'target')
-        + (halfBox ? ' [half]' : '');
+        + (savedHalf ? ' [half on save]' : '') + (dmgType && typeof isCombatantRaging === 'function' && isCombatantRaging(target) && /bludgeoning|piercing|slashing/.test(String(dmgType).toLowerCase()) ? ' [rage resists]' : '');
       logLines.push(line);
       // Only shared log once (avoid duplicate lines from appendLog + shared)
       try {
@@ -9184,6 +9235,30 @@ function parseAttackLines(ch) {
         target.deathSaves = target.deathSaves || { successes: 0, failures: 0 };
       }
     });
+    if (halfBox && window.__pendingHalfSaves && window.__pendingHalfSaves.length && typeof queuePlayerHalfSaves === 'function') {
+      const pendingPcs = window.__pendingHalfSaves.slice();
+      window.__pendingHalfSaves = [];
+      const saveDc = parseInt((document.getElementById('cr-dc') || {}).value, 10) || 15;
+      const saveAb = (document.getElementById('cr-save-ability') || {}).value || 'dex';
+      const dmgType = (document.getElementById('cr-dmg-type') || {}).value || '';
+      queuePlayerHalfSaves(pendingPcs, saveAb, saveDc, function(target, success) {
+        const amt = typeof computeAppliedDamage === 'function'
+          ? computeAppliedDamage(total, target, { half: !!success, dmgType: dmgType })
+          : (success ? Math.floor(total / 2) : total);
+        if (amt > 0 && typeof applyDamageToCombatant === 'function') {
+          // computeAppliedDamage already included half and rage; apply the final number with no second cut
+          const prev = target.raging;
+          applyDamageToCombatant(target, amt, { damageType: '' });
+          target.raging = prev;
+        }
+        const line = (cb && cb.name ? cb.name : 'Attacker') + ' deals ' + amt + ' damage to ' + (target.name || 'target') + (success ? ' [half on save]' : ' [save failed]');
+        try { appendSharedCombatLog(line); } catch (e) {}
+        if (amt > 0) { try { if (typeof concentrationCheck === 'function') concentrationCheck(target, amt); } catch (e) {} }
+        try { save(); } catch (e) {}
+        try { if (typeof broadcastVttState === 'function') broadcastVttState('half-save'); } catch (e) {}
+        try { renderCombat(); } catch (e) {}
+      });
+    }
     window.__lastCombatRoll = Object.assign({}, window.__lastCombatRoll || {}, {
       applied: true,
       canDamage: false,
@@ -9434,9 +9509,9 @@ function parseAttackLines(ch) {
     if (!target) return false;
     const blob = JSON.stringify(target).toLowerCase();
     // Rage / resistance keywords
-    if (/\braging\b|\brage\b/.test(blob) && (!dmgType || /bludgeoning|piercing|slashing|weapon/.test(String(dmgType).toLowerCase()))) {
-      // PHB Rage: resistance to bludgeoning/piercing/slashing while raging
-      return true;
+    if (typeof isCombatantRaging === 'function' && isCombatantRaging(target)) {
+      const dtRage = String(dmgType || '').toLowerCase();
+      if (!dtRage || /bludgeoning|piercing|slashing|weapon/.test(dtRage)) return true;
     }
     if (target.resistances) {
       const r = Array.isArray(target.resistances) ? target.resistances.join(' ') : String(target.resistances);
@@ -9633,8 +9708,8 @@ function parseAttackLines(ch) {
       if (vulns.some(x => dt.includes(x) || x.includes(dt))) { amt = amt * 2; }
     }
     // Raging resistance bludgeoning/piercing/slashing
-    if (combatantHasCondition(target, 'raging') || target.raging) {
-      if (/bludgeoning|piercing|slashing/.test(dt)) amt = Math.floor(amt / 2);
+    if (typeof isCombatantRaging === 'function' && isCombatantRaging(target)) {
+      if (!dt || /bludgeoning|piercing|slashing|weapon/.test(dt)) amt = Math.floor(amt / 2);
     }
     return { amount: amt, note: '' };
   }
@@ -11275,7 +11350,11 @@ function parseAttackLines(ch) {
             <button type="button" class="btn danger" id="cr-apply-dmg" class="dm-only-apply-dmg" title="Apply damage to target(s)">Apply Damage</button>
             <button type="button" class="btn primary" id="cr-apply-heal" title="Requires healing spell or potion">Apply Heal</button>
             <button type="button" class="btn secondary" id="cr-apply-cond">Apply Condition</button>
-            <label class="checkbox-row" style="margin:0"><input type="checkbox" id="cr-half" /> Half dmg</label>
+            <label class="checkbox-row" style="margin:0"><input type="checkbox" id="cr-half" /> Half on save</label>
+            <select id="cr-save-ability" title="Save for half">
+              <option value="str">STR</option><option value="dex" selected>DEX</option><option value="con">CON</option>
+              <option value="int">INT</option><option value="wis">WIS</option><option value="cha">CHA</option>
+            </select>
             <input type="number" id="cr-apply-amt" value="" placeholder="Amt" style="width:4.5rem" />
             <input type="text" id="cr-apply-cond-text" value="" placeholder="Condition…" style="flex:1;min-width:5rem" />
             <input type="number" id="cr-cond-rounds" value="" placeholder="Rds" style="width:3.5rem" min="0" title="Duration rounds" />
@@ -12622,7 +12701,7 @@ function parseAttackLines(ch) {
     // ── Spellcasting panel ──
     (function wireSpellcastingPanel() {
       const spellList = (typeof listCharacterSpellsForCombat === 'function')
-        ? listCharacterSpellsForCombat(partyChar || cb)
+        ? listCharacterSpellsForCombat(partyChar && (partyChar.spells || partyChar.cantrips || partyChar.preparedSpells || (partyChar.spellIds && partyChar.spellIds.length)) ? partyChar : (cb.spells || cb.cantrips || cb.class || cb.classes ? cb : (partyChar || cb)))
         : [];
       const stats = (typeof getSpellAttackAndDC === 'function')
         ? getSpellAttackAndDC(partyChar || cb)
@@ -13121,7 +13200,7 @@ function parseAttackLines(ch) {
       let shape = 'sphere';
       const sp = panel.querySelector('#cr-spell-pick');
       if (sp && sp.value !== '' && typeof listCharacterSpellsForCombat === 'function') {
-        const list = listCharacterSpellsForCombat(partyChar || cb);
+        const list = listCharacterSpellsForCombat(partyChar && (partyChar.spells || partyChar.cantrips || partyChar.preparedSpells || (partyChar.spellIds && partyChar.spellIds.length)) ? partyChar : (cb.spells || cb.cantrips || cb.class || cb.classes ? cb : (partyChar || cb)));
         const entry = list[Number(sp.value)];
         if (entry && entry.range) {
           const m = String(entry.range).match(/(\\d+)\\s*(foot|feet|ft)/i);
@@ -13233,6 +13312,26 @@ function parseAttackLines(ch) {
         }
         const profile = { name, targetType, range: isNaN(range) ? null : range, effect, aoe, damage: dmg, text, rollKind: kind };
         window.__activeCombatAction = profile;
+        if (/^rage$/i.test(name)) {
+          if (cb.bonusUsed) { toast('Bonus action already used'); return; }
+          const pool = cb.combatResources && cb.combatResources.rage;
+          if (pool && Number(pool.max) < 90 && Number(pool.current != null ? pool.current : (pool.max - (pool.used || 0))) <= 0) {
+            toast('No rages left');
+            return;
+          }
+          if (pool && Number(pool.max) < 90) {
+            pool.used = (Number(pool.used) || 0) + 1;
+            pool.current = Math.max(0, (Number(pool.max) || 0) - pool.used);
+          }
+          cb.raging = true;
+          cb.bonusUsed = true;
+          try { addCondition(cb, 'Raging'); } catch (e) {}
+          try { appendSharedCombatLog(cb.name + ' rages — bludgeoning, piercing, and slashing are halved'); } catch (e) {}
+          toast(cb.name + ' is raging');
+          try { save(); } catch (e) {}
+          try { showCombatDetail(cb); } catch (e) {}
+          return;
+        }
         refreshTargetList(profile);
         const box = panel.querySelector('#cr-result');
         if (box) {
@@ -18218,6 +18317,143 @@ function escapeHtml(str) {
     });
   }
 
+
+  function isCombatantRaging(target) {
+    if (!target) return false;
+    if (target.raging) return true;
+    try {
+      if (typeof combatantHasCondition === 'function' && (combatantHasCondition(target, 'raging') || combatantHasCondition(target, 'rage'))) return true;
+    } catch (e) {}
+    const c = target.conditions;
+    const s = Array.isArray(c) ? c.map(function(x){ return (x && (x.name || x.id)) || x; }).join(' ') : String(c || '');
+    return /\braging\b|\brage\b/i.test(s);
+  }
+
+  function isPlayerCombatant(cb) {
+    if (!cb) return false;
+    const side = String(cb.side || cb.type || '').toLowerCase();
+    if (/enemy|villain|foe|hostile|monster/.test(side)) return false;
+    if (cb.player && String(cb.player).toLowerCase() === 'npc') return false;
+    return /party|ally|pc|player/.test(side) || side === '';
+  }
+
+  function autoNpcHalfSave(cb, ability, dc) {
+    const mod = typeof combatantSaveMod === 'function' ? combatantSaveMod(cb, ability) : 0;
+    const d20 = 1 + Math.floor(Math.random() * 20);
+    const total = d20 + mod;
+    const ok = total >= dc;
+    const note = (cb.name || 'NPC') + ' ' + String(ability || 'DEX').toUpperCase() + ' save ' + d20 + (mod >= 0 ? '+' : '') + mod + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success (half)' : ' — fail (full)');
+    try { appendSharedCombatLog(note); } catch (e) {}
+    try { toast(note); } catch (e) {}
+    return ok;
+  }
+
+  function halfSaveChannel() {
+    if (window.__halfSaveBc) return window.__halfSaveBc;
+    try {
+      const bc = new BroadcastChannel('dsc_combat_half_save');
+      window.__halfSaveBc = bc;
+      window.__halfSaveWait = window.__halfSaveWait || {};
+      window.__halfSaveDone = window.__halfSaveDone || {};
+      bc.onmessage = function(ev) {
+        const d = ev.data || {};
+        if (d.type === 'result' && d.id) {
+          if (window.__halfSaveDone[d.id]) return;
+          window.__halfSaveDone[d.id] = true;
+          const fn = window.__halfSaveWait[d.id];
+          if (fn) fn(!!d.success, d.text || '');
+          try {
+            document.querySelectorAll('.half-save-overlay[data-id="' + d.id + '"]').forEach(function(el){ el.remove(); });
+          } catch (e) {}
+        }
+        if (d.type === 'request' && typeof isPlayerRole === 'function' && isPlayerRole()) {
+          const mine = typeof getClaimedId === 'function' ? getClaimedId() : '';
+          if (mine && d.combatantId && String(mine) !== String(d.combatantId)) return;
+          showHalfSavePopup({ id: d.combatantId, name: d.name, str: d.str, dex: d.dex, con: d.con, int: d.int, wis: d.wis, cha: d.cha }, d.ability, d.dc, d.id, function(){});
+        }
+      };
+    } catch (e) {}
+    return window.__halfSaveBc;
+  }
+
+  function showHalfSavePopup(cb, ability, dc, saveId, onRoll) {
+    if (document.querySelector('.half-save-overlay[data-id="' + saveId + '"]')) return;
+    const mod = typeof combatantSaveMod === 'function' ? combatantSaveMod(cb, ability) : 0;
+    const overlay = document.createElement('div');
+    overlay.className = 'con-check-overlay half-save-overlay';
+    overlay.setAttribute('data-id', saveId);
+    overlay.innerHTML = '<div class="con-check-card con-check-player">'
+      + '<div class="con-check-title">Save for half</div>'
+      + '<p><strong>' + (cb.name || 'Character') + '</strong> — ' + String(ability || 'dex').toUpperCase() + ' save</p>'
+      + '<p class="con-check-dc">DC <strong>' + dc + '</strong> · ' + String(ability || 'DEX').toUpperCase() + ' ' + (mod >= 0 ? '+' : '') + mod + '</p>'
+      + '<button type="button" class="con-d20-btn" id="half-d20-' + saveId + '">d20</button>'
+      + '<p class="muted small">Press the die to roll. Success takes half damage.</p>'
+      + '<div class="con-check-result" hidden></div></div>';
+    document.body.appendChild(overlay);
+    const dieBtn = overlay.querySelector('button');
+    let rolling = false;
+    dieBtn.addEventListener('click', function() {
+      if (rolling) return;
+      rolling = true;
+      dieBtn.classList.add('spinning');
+      let ticks = 0;
+      const spin = setInterval(function() {
+        dieBtn.textContent = String(1 + Math.floor(Math.random() * 20));
+        ticks++;
+        if (ticks > 8) {
+          clearInterval(spin);
+          const d20 = 1 + Math.floor(Math.random() * 20);
+          const total = d20 + mod;
+          const ok = total >= dc;
+          dieBtn.textContent = String(d20);
+          const box = overlay.querySelector('.con-check-result');
+          if (box) {
+            box.hidden = false;
+            box.textContent = d20 + (mod >= 0 ? '+' : '') + mod + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success, half damage' : ' — fail, full damage');
+          }
+          const text = (cb.name || 'PC') + ' ' + String(ability || 'DEX').toUpperCase() + ' save ' + d20 + (mod >= 0 ? '+' : '') + mod + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success (half)' : ' — fail (full)');
+          try { appendSharedCombatLog(text); } catch (e) {}
+          try {
+            const bc = halfSaveChannel();
+            if (bc) bc.postMessage({ type: 'result', id: saveId, success: ok, text: text });
+          } catch (e) {}
+          if (typeof onRoll === 'function') onRoll(ok, text);
+          setTimeout(function(){ try { overlay.remove(); } catch (e) {} }, 900);
+        }
+      }, 60);
+    });
+  }
+
+  function queuePlayerHalfSaves(targets, ability, dc, onEach) {
+    const list = (targets || []).slice();
+    function next() {
+      if (!list.length) return;
+      const cb = list.shift();
+      const saveId = 'hs' + Date.now() + Math.floor(Math.random() * 999);
+      window.__halfSaveWait = window.__halfSaveWait || {};
+      window.__halfSaveDone = window.__halfSaveDone || {};
+      window.__halfSaveWait[saveId] = function(success) {
+        if (typeof onEach === 'function') onEach(cb, success);
+        next();
+      };
+      try {
+        const bc = halfSaveChannel();
+        if (bc) bc.postMessage({
+          type: 'request', id: saveId, combatantId: cb.id, name: cb.name, ability: ability, dc: dc,
+          str: cb.str, dex: cb.dex, con: cb.con, int: cb.int, wis: cb.wis, cha: cb.cha
+        });
+      } catch (e) {}
+      showHalfSavePopup(cb, ability, dc, saveId, function(success) {
+        if (window.__halfSaveDone[saveId]) return;
+        window.__halfSaveDone[saveId] = true;
+        const fn = window.__halfSaveWait[saveId];
+        if (fn) fn(success);
+      });
+      try { toast((cb.name || 'Player') + ' — ' + String(ability || 'DEX').toUpperCase() + ' save DC ' + dc + ' (press the die)'); } catch (e) {}
+    }
+    next();
+  }
+
   function applyAoeEffect() {
     if (typeof isPlayerRole === 'function' && isPlayerRole()) { toast('Only the DM applies area effects'); return; }
     const map = getCombatMap();
@@ -18231,6 +18467,8 @@ function escapeHtml(str) {
     const half = !!(document.getElementById('map-aoe-half') && document.getElementById('map-aoe-half').checked);
     const rolled = rollDiceFormula(formula);
     const shape = (map.aoe.shape || 'area') + ' ' + (map.aoe.ft || '') + ' ft';
+    const dmgType = (document.getElementById('map-aoe-type') || {}).value || '';
+    const pcs = [];
     targets.forEach(function(cb) {
       try { ensureCombatantTurnState(cb, null); } catch (e) {}
       if (mode === 'heal') {
@@ -18238,20 +18476,31 @@ function escapeHtml(str) {
         try { appendSharedCombatLog(cb.name + ' heals ' + rolled.total + ' (' + rolled.text + ')'); } catch (e) {}
         return;
       }
+      if (half && isPlayerCombatant(cb)) { pcs.push(cb); return; }
       let amount = rolled.total;
       let note = '';
-      if (saveAb) {
-        const mod = combatantSaveMod(cb, saveAb);
-        const d20 = 1 + Math.floor(Math.random() * 20);
-        const total = d20 + mod;
-        const ok = total >= dc;
-        note = saveAb.toUpperCase() + ' save ' + d20 + (mod >= 0 ? '+' : '') + mod + '=' + total + ' vs DC ' + dc + (ok ? ' success' : ' fail');
+      if (half || saveAb) {
+        const ok = autoNpcHalfSave(cb, saveAb || 'dex', dc);
         if (ok && half) amount = Math.floor(rolled.total / 2);
-        else if (ok) amount = 0;
+        else if (ok && !half) amount = 0;
+        note = ok ? 'saved' : 'failed';
       }
-      if (amount > 0) applyDamageToCombatant(cb, amount, {});
-      try { appendSharedCombatLog(cb.name + ' takes ' + amount + ' (' + rolled.text + ')' + (note ? ' — ' + note : '')); } catch (e) {}
+      if (amount > 0) applyDamageToCombatant(cb, amount, { damageType: dmgType });
+      try { appendSharedCombatLog(cb.name + ' takes ' + amount + ' ' + dmgType + ' (' + rolled.text + ')' + (note ? ' — ' + note : '')); } catch (e) {}
     });
+    if (pcs.length && mode !== 'heal') {
+      queuePlayerHalfSaves(pcs, saveAb || 'dex', dc, function(cb, success) {
+        let amount = rolled.total;
+        if (success && half) amount = Math.floor(rolled.total / 2);
+        else if (success && !half) amount = 0;
+        if (amount > 0) applyDamageToCombatant(cb, amount, { damageType: dmgType });
+        try { appendSharedCombatLog(cb.name + ' takes ' + amount + ' ' + dmgType + ' (' + rolled.text + ') — ' + (success ? 'saved' : 'failed')); } catch (e) {}
+        try { save(); } catch (e) {}
+        try { broadcastVttState('aoe-save'); } catch (e) {}
+        try { renderCombat(); } catch (e) {}
+        try { renderMapRoster(); } catch (e) {}
+      });
+    }
     try { save(); } catch (e) {}
     try { broadcastVttState('aoe-apply'); } catch (e) {}
     try { renderCombat(); } catch (e) {}
