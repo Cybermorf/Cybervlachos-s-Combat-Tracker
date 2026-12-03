@@ -1048,19 +1048,24 @@
         reactionUsed: false,
         actionUsed: false,
         turnPhase: 'ready',
-        speed: opts.speed || 30
+        speed: opts.speed || 30,
+        class: opts.class || '',
+        subclass: opts.subclass || '',
+        level: opts.level || null,
+        spells: opts.spells || '',
+        cantrips: opts.cantrips || ''
       };
       return row;
     };
     var list = [
-      mk('Garrick Spellblade', 'party', { init: 18, hp: 150, hpMax: 168, ac: 18, attacksMax: 3 }),
-      mk('Selene of the Pale Path', 'party', { init: 15, hp: 134, hpMax: 134, ac: 17, size: 'Small', tokenSize: 1 }),
-      mk('Thornroot', 'party', { init: 12, hp: 120, hpMax: 120, ac: 16 }),
-      mk('Brother Aldric', 'party', { init: 11, hp: 110, hpMax: 110, ac: 18 }),
+      mk('Garrick Spellblade', 'party', { init: 18, hp: 150, hpMax: 168, ac: 18, attacksMax: 3, class: 'Wizard', subclass: 'Spellblade', level: 20 }),
+      mk('Selene of the Pale Path', 'party', { init: 15, hp: 134, hpMax: 134, ac: 17, size: 'Small', tokenSize: 1, class: 'Sorcerer', level: 20 }),
+      mk('Thornroot', 'party', { init: 12, hp: 120, hpMax: 120, ac: 16, class: 'Druid', level: 20 }),
+      mk('Brother Aldric', 'party', { init: 11, hp: 110, hpMax: 110, ac: 18, class: 'Cleric', level: 20 }),
       mk('Nyx Shadowstep', 'party', { init: 20, hp: 98, hpMax: 98, ac: 17 }),
       mk('Kael Stormfist', 'party', { init: 17, hp: 140, hpMax: 140, ac: 18, attacksMax: 2, conditions: '' }),
       mk('Vesper Multiclass', 'party', { init: 14, hp: 125, hpMax: 125, ac: 16, attacksMax: 2 }),
-      mk('Archlich Mourne', 'enemy', { init: 14, hp: 200, hpMax: 200, ac: 19, size: 'Medium', legendary: true, legendaryResist: 3,
+      mk('Archlich Mourne', 'enemy', { init: 14, hp: 200, hpMax: 200, ac: 19, size: 'Medium', class: 'Wizard', level: 20, legendary: true, legendaryResist: 3,
         legendaryActions: [{ name: 'Cantrip', cost: 1 }, { name: 'Paralyzing Touch', cost: 2 }, { name: 'Frightening Gaze', cost: 2 }, { name: 'Disrupt Life', cost: 3 }] }),
       mk('Ashen Sovereign', 'enemy', { init: 16, hp: 220, hpMax: 220, ac: 20, size: 'Large', tokenSize: 2, legendary: true, legendaryResist: 3,
         legendaryActions: [{ name: 'Detect', cost: 1 }, { name: 'Tail Attack', cost: 1 }, { name: 'Wing Attack', cost: 2 }] }),
@@ -3949,6 +3954,38 @@ function beginCombatantTurn(cb, ch) {
     return sp && sp.level != null ? Number(sp.level) : 0;
   }
 
+
+  function inferCasterClasses(ch) {
+    const blob = [ch && ch.name, ch && ch.class, ch && ch.subclass, ch && ch.className, ch && ch.notes, ch && ch.type].join(' ').toLowerCase();
+    const out = [];
+    if (/lich|wizard|archmage|spellblade|mage\b/.test(blob)) out.push('Wizard');
+    if (/selene|pale path|sorcerer/.test(blob)) out.push('Sorcerer');
+    if (/druid|thornroot|\bthorn\b/.test(blob)) out.push('Druid');
+    if (/priest|cleric|aldric|acolyte/.test(blob)) out.push('Cleric');
+    if (/warlock/.test(blob)) out.push('Warlock');
+    if (/\bbard\b/.test(blob)) out.push('Bard');
+    if (/paladin/.test(blob)) out.push('Paladin');
+    if (/\branger\b/.test(blob)) out.push('Ranger');
+    return out;
+  }
+
+  function mergedSpellSource(ch, cb) {
+    const src = Object.assign({}, cb || {});
+    const useful = function(v) {
+      if (v == null || v === '') return false;
+      if (Array.isArray(v)) return v.length > 0;
+      return true;
+    };
+    if (ch) {
+      ['class','subclass','className','level','spells','cantrips','preparedSpells','knownSpells','spellList','spellPrepMode','name','notes'].forEach(function(k) {
+        if (useful(ch[k])) src[k] = ch[k];
+      });
+      if (useful(ch.classes)) src.classes = ch.classes;
+      if (useful(ch.spellIds)) src.spellIds = ch.spellIds;
+    }
+    return src;
+  }
+
   function listCharacterSpellsForCombat(ch) {
     if (!ch) return [];
     const out = [];
@@ -4010,6 +4047,10 @@ function beginCombatantTurn(cb, ch) {
       } catch (e) {}
       if (!names.length && ch.class) names.push(String(ch.class));
       if (!names.length && ch.className) names.push(String(ch.className));
+      if (ch.subclass) names.push(String(ch.subclass));
+      if (!names.length && typeof inferCasterClasses === 'function') {
+        inferCasterClasses(ch).forEach(function(n){ names.push(n); });
+      }
       const want = new Set();
       names.forEach(n => { want.add(n.toLowerCase()); const a = alias[n.toLowerCase()]; if (a) want.add(a.toLowerCase()); });
       let maxSlot = 9;
@@ -4251,8 +4292,26 @@ function beginCombatantTurn(cb, ch) {
 
   function combatSpellcastingPanelHtml(cb, ch) {
     if (!ch && !cb) return '';
-    const src = ch || cb;
+    const src = typeof mergedSpellSource === 'function' ? mergedSpellSource(ch, cb) : (ch || cb);
     const spells = listCharacterSpellsForCombat(src);
+    if (cb && spells.length && (!cb.combatSpellSlots || !Object.keys(cb.combatSpellSlots).length)) {
+      try {
+        const fake = Object.assign({}, src);
+        const inferred = (fake.class ? [] : (typeof inferCasterClasses === 'function' ? inferCasterClasses(fake) : []));
+        if (!fake.class && inferred.length) fake.class = inferred[0];
+        if (!fake.level) fake.level = cb.legendary ? 17 : 9;
+        if (!fake.classes || !fake.classes.length) fake.classes = [{ name: fake.class, level: fake.level }];
+        const maxes = fake.class && typeof getMulticlassSpellSlotMaxes === 'function' ? getMulticlassSpellSlotMaxes(fake) : null;
+        if (maxes) {
+          const slots = {};
+          for (let L = 1; L <= 9; L++) {
+            const m = Number(maxes[L] || 0);
+            if (m > 0) slots[L] = { max: m, used: 0 };
+          }
+          if (Object.keys(slots).length) cb.combatSpellSlots = slots;
+        }
+      } catch (e) {}
+    }
     const stats = getSpellAttackAndDC(src);
     const slots = (cb && cb.combatSpellSlots) || {};
     const levels = Object.keys(slots).map(Number).sort((a,b)=>a-b);
