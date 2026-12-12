@@ -1,27 +1,99 @@
 # Cybervlachos's Combat Tracker
 
-Standalone 5e combat tracker extracted from the Dark Sun Chronicles DM Toolkit.
+Standalone 5e combat tracker and table map for the Dark Sun Chronicles table. It runs in the browser, keeps its own save, and can take characters from the DM Toolkit or the Player Companion.
 
-## Features
+Live site: [cybermorf.github.io/Cybervlachos-s-Combat-Tracker](https://cybermorf.github.io/Cybervlachos-s-Combat-Tracker/)
 
-- Full initiative tracker with turn structure (move, action, bonus, object interaction, reaction, legendary actions)
-- Attack budget (Extra Attack), spell slots & upcasting, class resources (Ki, Lunar Charges, Rage, …)
-- Smart targeting (self / ally / enemy / AoE) and Apply Effect
-- Bestiary-backed creatures, villain/party import via JSON
-- Tools: dice, class tables, Open5e/SRD import, CritterDB bulk helpers
-- Export/import encounters and combat logs
+## What it does
 
-## Use with DSC Toolkit / Player Companion
+### Combat
 
-1. Export characters from the **DM Toolkit** or **Player Companion** as JSON.
-2. In Combat Tracker → Tools, import JSON into the workspace roster (or add via Combat → Add from Party/Villains after importing into the workspace).
-3. Data uses a separate `localStorage` key (`cybervlachos_combat_v1`) so it does not overwrite Toolkit campaigns.
+- Initiative list with HP, AC, initiative, and conditions.
+- A turn is split into start of turn, movement, action, bonus action, and end of turn. Movement does not have to finish before the action.
+- Action budget follows level and multiclass (Extra Attack, Action Surge, Haste). Casting a leveled spell spends that action. Weapon attacks and spells share it.
+- Bonus actions list what the creature can actually use (Rage, Second Wind, and the rest) and only one is allowed unless a feature grants another.
+- Reactions stay available after the turn ends, including opportunity attacks. The Opportunity Attack button grants the extra attack.
+- Legendary actions and legendary resistance are for NPCs and villains, not player characters. Legendary resistance is offered on a failed save when the creature has uses left.
+- Spell slots, upcast, and class pools are tracked: Ki, Lunar Charges, Rage, Sorcery Points, Channel Divinity, and the other class pools. They are filled for every roster, not only the level-20 test file.
+- Rage halves bludgeoning, piercing, and slashing while it is active.
+- Concentration: a player presses the d20 on their window. An NPC rolls automatically. A failed save drops concentration. Legendary resistance can replace a failed NPC save.
+- Half damage is a real save. Players press the die. NPCs roll a d20 and can fail. Success takes half.
+- Area effects (circle, cone, line, square) roll one damage or heal total, then a save for each token inside, and write the result in the log.
+- The combat log records turns, damage, heals, saves, and concentration. Player views do not show enemy hit points in that log.
+- Hide HP hides enemy hit points on the map and in the player list. Creatures still in fog are hidden from the player list.
+- A level-20 regression roster loads a full party and a set of villains for testing.
+
+### Spell list
+
+If a caster has spells on the sheet, that list is used. If the sheet is empty, the list is filled from the class:
+
+| Creature | List |
+|---|---|
+| Wizard, Archlich, Eldritch Knight, Spellblade | Wizard |
+| Sorcerer, Selene of the Pale Path | Sorcerer |
+| Druid, Thornroot | Druid |
+| Cleric, Priest, Brother Aldric | Cleric |
+| Moon Guardian | Druid |
+| Warlock, Bard, Paladin, Ranger | That class |
+
+Slots for that class are filled at the same time. Attack counts are not changed.
+
+### Map
+
+- Import a still image, a looping mp4, or a Universal VTT file (`.uvtt` / `.dd2vtt`), including Dungeon Alchemist exports.
+- Grid size and grid offset. The offset tool is a toggle in the tool menu. Tokens sit on the cell, not between lines.
+- Token size from Tiny to Gargantuan, plus a custom token image.
+- Fog of war, Fog all, Reveal all, brush reveal, reveal around a token, and reveal around the party. Fog starts on for the shared map and the player view.
+- Wall sight from the file's `line_of_sight` walls. It can be turned off. Open doors are not walls. Closed doors block sight. On the player view, only cells the party can see are clear. The DM map can show the wall lines under the fog.
+- Ruler, ping, and area-effect shapes.
+- The DM can pop the map out. The player opens a room code, lands on the map, and gets a combat panel for their own character only.
+- Token movement syncs both ways between the main map, the DM popout, and the player popout.
+- Dice on the popouts show the die that was rolled, including advantage and disadvantage.
+
+### Import
+
+- Roster JSON from the Toolkit or the Player Companion. A character that already exists is updated by its id.
+- Open5e v2 for spells, equipment, and creatures.
+- CritterDB import, plus `tools/critterdb-bulk-crawl.mjs` for a local bulk pull. The script skips duplicates.
+- The DSC bestiary ships with the app and can be added straight into the fight.
+
+### Look
+
+The app uses a dark emerald palette. Danger and damage stay red. Printed character sheets from the other apps are unchanged. This app does not print a character sheet.
+
+## How to run a fight
+
+1. Open the site, or open `index.html`.
+2. Import a roster, or press **Load L20 regression suite**.
+3. Import a map. For walls, use the `.uvtt` or `.dd2vtt` file, not only the picture.
+4. Turn **Wall sight** on if the file has walls. Place tokens.
+5. Press **Player view**, share the room code, and pop the map out if the table should see only the map.
+6. Press **Next turn**. On each creature, use movement, the action, a bonus action, and spells or attacks.
+7. For an area spell, draw the shape, set the dice, the save, and the DC, then press **Apply AoE**.
+
+Hard-refresh (Ctrl+F5) after a deploy so the browser does not keep the old script.
+
+## Save data
+
+Combat is stored in `localStorage` under `cybervlachos_combat_v1`. Map pictures and video are stored in IndexedDB. This save does not overwrite a Toolkit campaign.
+
+A refresh used to drop the roster. The current build keeps the workspace, the map, and the fog. If a browser still clears it, import the roster again. The file is not changed by a refresh.
 
 ## Deploy
 
-Static site — open `index.html` locally or enable GitHub Pages on this repository.
+Static site. GitHub Pages serves the `main` branch.
 
 ## Related apps
 
-- [DSCToolkt](https://github.com/Cybermorf/DSCToolkt) — full DM companion (campaign, party, DIE, …)
+- [DSCToolkt](https://github.com/Cybermorf/DSCToolkt) — campaign, party, and the rest of the DM tools
 - [DSCPlayer-Companion](https://github.com/Cybermorf/DSCPlayer-Companion) — player character sheets
+
+## Roadmap
+
+These are not in the app yet.
+
+1. **Finish casting.** Keep the creature's real cantrips, prepared spells, and the spells already cast. A second leveled spell in the same turn is refused. An area spell fills the shape, size, save, and damage from the spell, and the log records the spell, the slot, the save, and the result.
+2. **Doors and lights.** Click a door to open or close it. An open door does not block sight. Lights from the VTT file brighten those rooms. What a player sees is that token's sight plus the lights they can see, not one radius for the whole map. Wall sight stays optional.
+3. **Faster rounds.** One button that spends movement, action, and bonus action, then ends the turn. Conditions show on the token and tick down at the start of the creature's turn. Cover and difficult terrain, if the table uses them every fight.
+4. **One regression button.** Load the level-20 roster and run one scripted round that checks attack budget, a spell, a save, Rage, concentration, legendary resistance, and an opportunity attack. The same checks apply to any imported roster.
+5. **Later.** Live Dungeon Alchemist sync, and two-way import with Foundry VTT or Roll20. Neither of those is next. The four items above come first.
