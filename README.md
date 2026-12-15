@@ -103,6 +103,19 @@ Static site. GitHub Pages serves the `main` branch.
 
 ### Next
 
-These are not in the app yet.
+These are not in the app yet. A rules audit on 2026-12-15 confirmed the tracker already enforces initiative, action economy, concentration, spell slots, half damage on saves, temp HP, death saves, legendary resistance and legendary actions, opportunity attacks, rests with resource recovery, damage resistances and immunities, cover on AC, and difficult terrain. The gaps below are ranked by how much they change play.
 
-1. **Later.** Live Dungeon Alchemist sync, and two-way import with Foundry VTT or Roll20. Neither of those is next.
+1. **Enforce condition effects.** The condition list stores the right names, but most 5e effects are never applied. A helper that computes attack modifiers from conditions exists but is never called, so blinded, frightened, poisoned, prone, and restrained impose no disadvantage on their own attacks, invisible grants no advantage, attacks against blinded, paralyzed, restrained, stunned, or unconscious targets get no advantage, and dodging or hiding impose nothing. Speed changes (grappled and restrained to 0, blinded halved), auto-failing Str/Dex saves, melee auto-crits against unconscious targets, and the Blessed and Haste bonuses are all unread flags. Only concentration breaks, petrified damage resistance, and one action-gate warning are wired.
+
+2. **Critical hits.** A natural 20 should auto-hit and double the damage dice; attack resolution has no critical handling at all. (Death saves have their own nat 20 rule, which works.)
+
+3. **Cover on saving throws.** Cover currently only raises AC on attack rolls. Half cover should also give +2 and three-quarters +5 to Dexterity saving throws, so area-effect saves need to add the target's cover bonus to its save roll.
+
+4. **Smaller rules gaps.** Exhaustion has no level tracking or penalty ladder; Hide adds a condition but there's no Stealth check roll or map hidden state; Great Weapon Master and Sharpshooter's -5/+10 option isn't wired into attack rolls; nonlethal damage isn't handled; there's no surprise handling when initiative is rolled; and one spell entry ("Acid SplASh") has a corrupted name in the catalog.
+
+### Later
+
+Larger projects; none of these is next.
+
+- Live Dungeon Alchemist sync, and two-way import with Foundry VTT or Roll20.
+- Mechanical resolution for feats and class features — most are descriptive text today, and automating their effects is larger than anything above.
