@@ -93,12 +93,14 @@ Static site. GitHub Pages serves the `main` branch.
 ### Done
 
 - **Finish casting.** Each creature keeps its real cantrips, prepared spells, and a record of spells already cast this combat (shown in the spell panel). A second leveled spell in the same turn is refused. Casting an area spell auto-fills the map AoE shape, size, save, damage type, and dice from the spell text, and the combat log records the spell, the slot used, the save, and the result.
+- **Doors.** With the token tool, click a door on the map to open or close it (DM only). An open door does not block sight and drops out of the wall overlay; closed doors draw in orange. Toggling a door updates visibility at once, logs it, and notifies other open map windows.
+- **Faster rounds.** The *Spend All & End* button spends movement, action, bonus action, and attacks for the active creature, then ends the turn. Conditions show on the token and tick down at the start of the creature's turn.
 
 ### Next
 
 These are not in the app yet.
 
-1. **Doors and lights.** Click a door to open or close it. An open door does not block sight. Lights from the VTT file brighten those rooms. What a player sees is that token's sight plus the lights they can see, not one radius for the whole map. Wall sight stays optional.
-2. **Faster rounds.** One button that spends movement, action, and bonus action, then ends the turn. Conditions show on the token and tick down at the start of the creature's turn. Cover and difficult terrain, if the table uses them every fight.
+1. **Lights.** Lights from the VTT file brighten those rooms. What a player sees is that token's sight plus the lights they can see, not one radius for the whole map. Wall sight stays optional.
+2. **Cover and difficult terrain**, if the table uses them every fight.
 3. **One regression button.** Load the level-20 roster and run one scripted round that checks attack budget, a spell, a save, Rage, concentration, legendary resistance, and an opportunity attack. The same checks apply to any imported roster.
 4. **Later.** Live Dungeon Alchemist sync, and two-way import with Foundry VTT or Roll20. Neither of those is next. The three items above come first.

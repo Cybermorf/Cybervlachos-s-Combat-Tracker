@@ -14562,6 +14562,27 @@ function parseAttackLines(ch) {
     $('#combat-next-btn')?.addEventListener('click', nextTurnHandler);
     // Toolbar label is "End Turn / Next"
     document.getElementById('combat-end-round-btn')?.addEventListener('click', nextTurnHandler);
+    // One click spends movement, action, and bonus action, then ends the turn
+    document.getElementById('combat-spend-all-btn')?.addEventListener('click', () => {
+      try {
+        const c = getActive();
+        if (!c) { toast('No workspace'); return; }
+        const combat = getCombat(c);
+        const cb = combat && combat.combatants && combat.combatants[combat.turnIndex];
+        if (!cb) { toast('No combatant is active'); return; }
+        if (cb.dead || (Number(cb.hp) || 0) <= 0) { toast((cb.name || 'Combatant') + ' is down'); return; }
+        const sp = typeof parseSpeed === 'function' ? parseSpeed(cb.speed) : 30;
+        cb.moveUsed = Math.max(Number(cb.moveUsed) || 0, sp);
+        cb.bonusUsed = true;
+        cb.actionUsed = true;
+        const actMax = Number(cb.actionsMax) || 1;
+        cb.actionsUsed = Math.max(Number(cb.actionsUsed) || 0, actMax);
+        const atkMax = Number(cb.attacksMax) || 0;
+        if (atkMax > 0) cb.attacksUsed = Math.max(Number(cb.attacksUsed) || 0, atkMax);
+        try { appendSharedCombatLog((cb.name || 'Combatant') + ' spent movement, action, and bonus action'); } catch (e) {}
+        try { combatNextTurn(); } catch (e) { console.error(e); toast('End turn failed: ' + (e && e.message ? e.message : e)); }
+      } catch (e) { console.error(e); toast('Spend All failed: ' + (e && e.message ? e.message : e)); }
+    });
     const wireRest = (id, fn, label) => {
       const el = document.getElementById(id);
       if (!el || el.dataset.wiredRest) return;
@@ -16205,7 +16226,9 @@ function escapeHtml(str) {
     const oy = Number(map.gridOffsetY) || 0;
     const reach = Math.max(1, Math.round(ft / 5));
     const key = origins.map(function(o) { return Math.round(o.x) + ',' + Math.round(o.y); }).join('|')
-      + '#' + ft + '#' + walls.length + '#' + g + '#' + ox + '#' + oy;
+      + '#' + ft + '#' + walls.length
+      + '#d' + (map.walls || []).reduce(function(n, w) { return n + (w && w.door && w.closed === false ? 1 : 0); }, 0)
+      + '#' + g + '#' + ox + '#' + oy;
     if (window.__losKey === key && window.__losCells) return window.__losCells;
     const visible = {};
     origins.forEach(function(o) {
@@ -16250,6 +16273,47 @@ function escapeHtml(str) {
       ctx.stroke();
     });
     ctx.restore();
+  }
+
+  /** Distance from a point to a segment (world px). */
+  function distToSegment(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1, dy = y2 - y1;
+    const len2 = dx * dx + dy * dy;
+    if (len2 < 1e-6) return Math.hypot(px - x1, py - y1);
+    let t = ((px - x1) * dx + (py - y1) * dy) / len2;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  /** Find the door segment nearest to (x, y), within click reach. */
+  function hitDoor(map, x, y) {
+    if (!map || !Array.isArray(map.walls) || !map.walls.length) return null;
+    const g = Number(map.gridSize) || 70;
+    const reach = Math.max(12, g * 0.3);
+    let best = null, bestD = reach;
+    map.walls.forEach(function(w) {
+      if (!w || !w.door || w.x1 == null) return;
+      const d = distToSegment(Number(x), Number(y), Number(w.x1), Number(w.y1), Number(w.x2), Number(w.y2));
+      if (d < bestD) { bestD = d; best = w; }
+    });
+    return best;
+  }
+
+  /** Click a door to open or close it (DM only). Returns true if a door toggled. */
+  function toggleDoorAt(map, x, y) {
+    if (!map || typeof isPlayerRole === 'function' && isPlayerRole()) return false;
+    const w = hitDoor(map, x, y);
+    if (!w) return false;
+    const wasOpen = w.closed === false;
+    w.closed = !wasOpen;
+    // Door state changes what sight lines cross — drop the cached LOS cells
+    window.__losKey = null;
+    window.__losCells = null;
+    try { save(); } catch (e) {}
+    try { notifyMapWindows(); } catch (e) {}
+    try { paintNow(); } catch (e) {}
+    try { appendSharedCombatLog(wasOpen ? 'Door closed' : 'Door opened', {}); } catch (e) {}
+    return true;
   }
 
   function drawFogOfWar(ctx, canvas, map, scale) {
@@ -19188,6 +19252,8 @@ function bindMapCanvasInteractions(force) {
           paintNow();
           return;
         }
+        // Click a door to open or close it (DM only, token tool)
+        if (tool === 'token' && toggleDoorAt(map, x, y)) return;
         if (tool === 'token' && !(typeof isPlayerRole === 'function' && isPlayerRole())) {
           let id = null;
           const sel = document.getElementById('map-token-combatant');
