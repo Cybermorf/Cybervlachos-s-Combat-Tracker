@@ -99,10 +99,10 @@ Static site. GitHub Pages serves the `main` branch.
 - **Faster rounds.** The *Spend All & End* button spends movement, action, bonus action, and attacks for the active creature, then ends the turn. Conditions show on the token and tick down at the start of the creature's turn.
 - **Lights.** UVTT lights are parsed from the map file (grid or pixel positions, tolerant of several shapes), drawn as a warm glow under fog of war, and synced to other open map windows. A light brightens its room only when a player can see its source: the token's sight plus the lights in view, not one radius for the whole map. Wall sight stays optional.
 - **Cover and difficult terrain.** The cover dropdown (none, half, three-quarters) now raises the target's AC in attack resolution: +2 and +5 per the 5e SRD. The hit and miss lines show the bonus, and the damage flow checks the raised AC. Difficult terrain is a map toggle that doubles movement cost (10 ft steps); the flag syncs to other open map windows like the other map controls.
+- **One regression button.** The *Run regression round* button in the roster tools builds a throwaway sandbox squad and runs one scripted combat through it: attack budget and action economy, spell-slot spending, concentration saves and half damage, rage and resistances, legendary resistance charges and routing, and opportunity attacks. Every check reports PASS or FAIL beside the button and in the combat log. Your live encounter is never touched, so the round can be run at any time, with or without combatants loaded.
 
 ### Next
 
 These are not in the app yet.
 
-1. **One regression button.** Load the level-20 roster and run one scripted round that checks attack budget, a spell, a save, Rage, concentration, legendary resistance, and an opportunity attack. The same checks apply to any imported roster.
-2. **Later.** Live Dungeon Alchemist sync, and two-way import with Foundry VTT or Roll20. Neither of those is next. The items above come first.
+1. **Later.** Live Dungeon Alchemist sync, and two-way import with Foundry VTT or Roll20. Neither of those is next.

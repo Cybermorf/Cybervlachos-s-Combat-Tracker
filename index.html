@@ -429,6 +429,7 @@
             <button type="button" class="btn primary" id="roster-export-btn">Export Roster JSON</button>
             <button type="button" class="btn secondary" id="roster-import-btn">Import Roster JSON</button>
             <button type="button" class="btn secondary" id="roster-l20-test-btn" title="Load expanded regression combat roster">Load L20 regression suite</button>
+            <button type="button" class="btn secondary" id="combat-regression-btn" title="Run one scripted round over a sandbox squad — attack budget, spell slots, saves, rage, concentration, legendary resistance, opportunity attacks. Your encounter is not touched.">Run regression round</button>
             <input type="file" id="roster-import-file" accept=".json,application/json" hidden />
             <label class="muted small" style="display:flex;align-items:center;gap:0.35rem">
               Mode
@@ -443,6 +444,7 @@
             </label>
           </div>
           <p class="muted small" style="margin-top:0.5rem">Compatible with DSC Toolkit exports (<code>DSC-roster-v1</code>) and single character JSON files.</p>
+          <p class="muted small" id="regression-results" hidden></p>
         </div>
 
         <div id="class-tables-tools" class="tools-block"></div>

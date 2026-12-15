@@ -1086,6 +1086,241 @@
     toast('L20 test roster loaded — place tokens on the map');
   }
 
+  /* ===== One-button regression round =====
+   * Runs the same combat functions a live fight uses, against a throwaway
+   * sandbox squad that never joins the encounter: attack economy, spell
+   * slots, saves, rage, concentration, legendary resistance, opportunity
+   * attacks. UI-facing side effects (toasts, logs, renders, saves, prompts)
+   * are muted for the duration of the run and restored afterwards, so the
+   * user's encounter, combat log, and storage are untouched. Results are
+   * reported in the Tools panel and the combat log. Works with or without
+   * a loaded roster — the checks exercise the mechanics, not the roster. */
+
+  var __regressionSaved = null;
+
+  function __regressionMute() {
+    __regressionSaved = {
+      toast: toast, appendSharedCombatLog: appendSharedCombatLog, conLog: conLog,
+      save: save, renderCombat: renderCombat, renderSharedCombatLog: renderSharedCombatLog,
+      showCombatDetail: showCombatDetail, persistTurnEconomy: persistTurnEconomy,
+      refreshTurnEconomyUI: refreshTurnEconomyUI, applyRollAttackButtonState: applyRollAttackButtonState,
+      applyCombatTurnPhaseLocks: applyCombatTurnPhaseLocks, offerReactionPrompt: offerReactionPrompt,
+      promptLegendaryResistanceForConcentration: promptLegendaryResistanceForConcentration,
+      showPlayerConcentrationPopup: showPlayerConcentrationPopup, broadcastConcentrationRequest: broadcastConcentrationRequest,
+      playerPersistAndSyncCombat: playerPersistAndSyncCombat, syncCombatResourcesToCharacter: syncCombatResourcesToCharacter,
+      bumpSessionAttacksUsed: bumpSessionAttacksUsed
+    };
+    var noop = function () {};
+    toast = noop; appendSharedCombatLog = noop; conLog = noop;
+    save = noop; renderCombat = noop; renderSharedCombatLog = noop;
+    showCombatDetail = noop; persistTurnEconomy = noop;
+    refreshTurnEconomyUI = noop; applyRollAttackButtonState = noop;
+    applyCombatTurnPhaseLocks = noop; offerReactionPrompt = noop;
+    promptLegendaryResistanceForConcentration = noop; showPlayerConcentrationPopup = noop;
+    broadcastConcentrationRequest = noop; playerPersistAndSyncCombat = noop;
+    syncCombatResourcesToCharacter = noop; bumpSessionAttacksUsed = noop;
+  }
+
+  function __regressionUnmute() {
+    var s = __regressionSaved;
+    if (!s) return;
+    toast = s.toast; appendSharedCombatLog = s.appendSharedCombatLog; conLog = s.conLog;
+    save = s.save; renderCombat = s.renderCombat; renderSharedCombatLog = s.renderSharedCombatLog;
+    showCombatDetail = s.showCombatDetail; persistTurnEconomy = s.persistTurnEconomy;
+    refreshTurnEconomyUI = s.refreshTurnEconomyUI; applyRollAttackButtonState = s.applyRollAttackButtonState;
+    applyCombatTurnPhaseLocks = s.applyCombatTurnPhaseLocks; offerReactionPrompt = s.offerReactionPrompt;
+    promptLegendaryResistanceForConcentration = s.promptLegendaryResistanceForConcentration;
+    showPlayerConcentrationPopup = s.showPlayerConcentrationPopup;
+    broadcastConcentrationRequest = s.broadcastConcentrationRequest;
+    playerPersistAndSyncCombat = s.playerPersistAndSyncCombat;
+    syncCombatResourcesToCharacter = s.syncCombatResourcesToCharacter;
+    bumpSessionAttacksUsed = s.bumpSessionAttacksUsed;
+    __regressionSaved = null;
+  }
+
+  function renderRegressionResults(results) {
+    var el = document.getElementById('regression-results');
+    if (!el) return;
+    var pass = results.filter(function (r) { return r.ok; }).length;
+    el.hidden = false;
+    el.innerHTML = '<strong>Regression round: ' + pass + '/' + results.length + ' checks passed</strong>' +
+      '<ul style="margin:0.35rem 0 0;padding-left:1.1rem">' +
+      results.map(function (r) {
+        return '<li style="color:' + (r.ok ? '#8d8' : '#c66') + '">' +
+          (r.ok ? 'PASS' : 'FAIL') + ' — ' + r.name + ': ' + r.detail + '</li>';
+      }).join('') + '</ul>';
+  }
+
+  function runCombatRegression() {
+    var results = [];
+    function add(name, ok, detail) { results.push({ name: name, ok: !!ok, detail: String(detail) }); }
+
+    // Sandbox squad — deliberately kept out of the live encounter.
+    function mkSandbox(name, side, opts) {
+      opts = opts || {};
+      return {
+        id: 'reg-' + Math.random().toString(36).slice(2, 8),
+        name: name,
+        side: side,
+        init: opts.init != null ? opts.init : 10,
+        hp: opts.hp != null ? opts.hp : 100,
+        hpMax: opts.hpMax != null ? opts.hpMax : (opts.hp || 100),
+        ac: opts.ac || 16,
+        conditions: opts.conditions || '',
+        legendary: !!opts.legendary,
+        legendaryResist: opts.legendaryResist != null ? opts.legendaryResist : null,
+        legendaryResistMax: opts.legendaryResist != null ? opts.legendaryResist : null,
+        legendaryActionsMax: opts.legendary ? 3 : null,
+        legendaryActionsUsed: 0,
+        legendaryActionsLeft: opts.legendary ? 3 : null,
+        legendaryActionReady: false,
+        attacksMax: opts.attacksMax || 1,
+        attacksUsed: 0,
+        actionsMax: opts.actionsMax || 1,
+        actionsUsed: 0,
+        actionUsed: false,
+        bonusUsed: false,
+        reactionUsed: !!opts.reactionUsed,
+        opportunityAttackReady: false,
+        turnPhase: 'ready',
+        speed: opts.speed || 30,
+        resistances: opts.resistances || '',
+        immunities: '',
+        vulnerabilities: '',
+        tempHp: 0,
+        concentrating: opts.concentrating || false,
+        combatSpellSlots: opts.slots || null
+      };
+    }
+
+    __regressionMute();
+    try {
+      // 1) Attack economy — Extra Attack series, exhaustion, cast-vs-attack exclusivity
+      var fighter = mkSandbox('REG Fighter', 'party', { attacksMax: 2 });
+      var a1 = spendMainCombatAction(fighter, 'attack', 'Attack');
+      var a2 = spendMainCombatAction(fighter, 'attack', 'Attack (extra)');
+      var a3 = spendMainCombatAction(fighter, 'attack', 'Attack (none left)');
+      var casterA = mkSandbox('REG Caster A', 'party', { actionsMax: 1 });
+      var cast1 = spendMainCombatAction(casterA, 'cast', 'Cast a spell');
+      var castThenAttack = spendMainCombatAction(casterA, 'attack', 'Attack after cast');
+      add('Attack economy', a1 === true && a2 === true && a3 === false &&
+        fighter.attacksUsed === 2 && fighter.actionsUsed === 1 &&
+        cast1 === true && castThenAttack === false,
+        'attack series: ' + [a1, a2, a3].join(',') + ' (want true,true,false) · ' +
+        'cast-then-attack: ' + castThenAttack + ' (want false) · counters ' +
+        fighter.attacksUsed + '/' + fighter.attacksMax);
+
+      // 2) Spell slots — spend, exhaustion clamp, missing level
+      var casterB = mkSandbox('REG Caster B', 'party', { slots: { '3': { max: 2, used: 0 } } });
+      var s1 = spendCombatSlot(casterB, '3');
+      var s2 = spendCombatSlot(casterB, '3');
+      var s3 = spendCombatSlot(casterB, '3');
+      var sMissing = spendCombatSlot(casterB, '9');
+      add('Spell slots', s1 === true && s2 === true && s3 === false && sMissing === false &&
+        casterB.combatSpellSlots['3'].used === 2,
+        'L3 spends: ' + [s1, s2, s3, sMissing].join(',') + ' (want true,true,false,false) · used ' +
+        casterB.combatSpellSlots['3'].used + '/2');
+
+      // 3) Saves — concentration DC ladder + half damage
+      var dc1 = concentrationDcFromDamage(23);
+      var dc2 = concentrationDcFromDamage(10);
+      var dc3 = concentrationDcFromDamage(40);
+      var victimS = mkSandbox('REG Victim', 'enemy', { hp: 100 });
+      var dmgRes = applyDamageToCombatant(victimS, 20, { half: true });
+      add('Saves (DC + half damage)', dc1 === 11 && dc2 === 10 && dc3 === 20 &&
+        dmgRes.applied === 10 && victimS.hp === 90,
+        'DCs for 23/10/40 dmg: ' + dc1 + ',' + dc2 + ',' + dc3 + ' (want 11,10,20) · ' +
+        'half 20 applied ' + dmgRes.applied + ' (hp ' + victimS.hp + ', want 90)');
+
+      // 4) Rage & resistances — raging halves physical, resistance halves, else full
+      var barb = mkSandbox('REG Barbarian', 'party', { conditions: 'raging' });
+      var rageOn = isCombatantRaging(barb);
+      var slash = applyDamageTypeModifiers(barb, 20, 'slashing');
+      var fire = applyDamageTypeModifiers(barb, 20, 'fire');
+      var resistant = mkSandbox('REG Resistant', 'enemy', { resistances: 'slashing' });
+      var resSlash = applyDamageTypeModifiers(resistant, 20, 'slashing');
+      var resFire = applyDamageTypeModifiers(resistant, 20, 'fire');
+      add('Rage & resistances', rageOn === true && slash.amount === 10 && fire.amount === 20 &&
+        resSlash.amount === 10 && resFire.amount === 20,
+        'raging: ' + rageOn + ' · slashing ' + slash.amount + ' / fire ' + fire.amount +
+        ' (want 10/20) · slashing resistance ' + resSlash.amount + ' / fire ' + resFire.amount +
+        ' (want 10/20)');
+
+      // 5) Concentration — failed DC drops it, success holds it
+      var conNPC = mkSandbox('REG Archlich', 'enemy', { legendary: true, legendaryResist: 2, concentrating: 'Forcecage', conditions: 'concentrating' });
+      var failRes = resolveConcentrationResult(conNPC, 12, 10, { skipLegendary: true });
+      var dropped = failRes === false && conNPC.concentrating === false &&
+        !/concentrat/i.test(String(conNPC.conditions || '')) && conNPC._concentrationSpell === null;
+      var conPC = mkSandbox('REG Caster C', 'party', { concentrating: 'Haste' });
+      var holdRes = resolveConcentrationResult(conPC, 10, 15);
+      var held = holdRes === true && !!conPC.concentrating;
+      add('Concentration', dropped && held,
+        'fail 10 vs DC 12 (no LR) → dropped: ' + dropped + ' · success 15 vs DC 10 → held: ' + held);
+
+      // 6) Legendary resistance — spend pool, block at zero, failure routes to LR while charges remain
+      var lrNPC = mkSandbox('REG Archlich B', 'enemy', { legendary: true, legendaryResist: 2, concentrating: 'Forcecage' });
+      var r0 = legendaryResistRemaining(lrNPC);
+      var u1 = useLegendaryResistance(lrNPC);
+      var u2 = useLegendaryResistance(lrNPC);
+      var u3 = useLegendaryResistance(lrNPC);
+      var lrGateNPC = mkSandbox('REG Archlich C', 'enemy', { legendary: true, legendaryResist: 2, concentrating: 'Forcecage' });
+      var lrGate = resolveConcentrationResult(lrGateNPC, 12, 10); // fails; LR>0 → LR path, no drop
+      var lrGateOk = lrGate === false && !!lrGateNPC.concentrating;
+      var plainNPC = mkSandbox('REG Nobody', 'enemy', {});
+      var noLR = legendaryResistRemaining(plainNPC) === 0 && useLegendaryResistance(plainNPC) === false;
+      add('Legendary resistance', r0 === 2 && u1 === true && u2 === true && u3 === false &&
+        legendaryResistRemaining(lrNPC) === 0 && lrGateOk && noLR === true,
+        'charges ' + r0 + '→' + legendaryResistRemaining(lrNPC) + ' · spends ' + [u1, u2, u3].join(',') +
+        ' (want true,true,false) · failed save with charges → routed to LR, held: ' + lrGateOk +
+        ' · creature without LR refused: ' + noLR);
+
+      // 7) Opportunity attack — grant spends reaction, OA attack is free, spent reaction refuses
+      var oaAtt = mkSandbox('REG Sentinel', 'party', { attacksMax: 1 });
+      var oaTgt = mkSandbox('REG Fleeing', 'enemy', {});
+      var g1 = grantOpportunityAttack(oaAtt, oaTgt, null);
+      var oaReady = g1 === true && oaAtt.reactionUsed === true && oaAtt.opportunityAttackReady === true;
+      var freeAtk = spendMainCombatAction(oaAtt, 'attack', 'Opportunity Attack');
+      var freeOk = freeAtk === true && oaAtt.opportunityAttackReady === false &&
+        oaAtt.reactionUsed === true && oaAtt.attacksUsed === 0 && oaAtt.actionsUsed === 0;
+      var nextAtk = spendMainCombatAction(oaAtt, 'attack', 'Attack');
+      var nextOk = nextAtk === true && oaAtt.attacksUsed === 1 && oaAtt.actionsUsed === 1;
+      var oaUsed = mkSandbox('REG Spent', 'party', { reactionUsed: true });
+      var g2 = grantOpportunityAttack(oaUsed, oaTgt, null);
+      add('Opportunity attack', oaReady && freeOk && nextOk && g2 === false,
+        'grant: ' + g1 + ' (reaction ' + oaAtt.reactionUsed + ', ready ' + oaReady + ') · ' +
+        'OA attack free (budgets untouched): ' + freeOk + ' · next attack normal: ' + nextOk +
+        ' · spent reaction refused: ' + (g2 === false));
+      // Clean up the sessionStorage keys this run created
+      try {
+        var regKeys = [];
+        for (var i = 0; i < sessionStorage.length; i++) {
+          var k = sessionStorage.key(i);
+          if (k && k.indexOf('cyber_oa_reg-') === 0) regKeys.push(k);
+        }
+        regKeys.forEach(function (k) { sessionStorage.removeItem(k); });
+      } catch (e) {}
+    } catch (e) {
+      add('Regression harness', false, 'harness error: ' + (e && e.message ? e.message : String(e)));
+    } finally {
+      __regressionUnmute();
+    }
+
+    var pass = results.filter(function (r) { return r.ok; }).length;
+    var fails = results.filter(function (r) { return !r.ok; });
+    var summary = 'Combat regression round: ' + pass + '/' + results.length + ' checks passed' +
+      (fails.length ? ' — FAILED: ' + fails.map(function (r) { return r.name; }).join(', ') : '');
+    // Report after the mute is lifted so the log/toast/panel are the real ones.
+    try { appendSharedCombatLog(summary); } catch (e) {}
+    try { toast(summary); } catch (e) {}
+    try { renderRegressionResults(results); } catch (e) {}
+    try {
+      if (typeof console.table === 'function') console.table(results.map(function (r) {
+        return { check: r.name, ok: r.ok, detail: r.detail };
+      }));
+    } catch (e) {}
+    return { pass: pass, total: results.length, results: results };
+  }
+
 function revealFogAroundSelectedToken() {
     try {
       var map = getCombatMap();
@@ -3412,6 +3647,17 @@ function spendAction(cb, label) {
     cb.actionUsed = cb.actionsUsed >= cb.actionsMax;
     if (label) cb.lastAction = label;
     try { if (typeof persistTurnEconomy === 'function') persistTurnEconomy(cb); } catch (e) {}
+    return true;
+  }
+
+  /** Spend one spell slot from the combatant's combat slot pool. Returns
+   *  false when the level has no row or the row is exhausted; callers decide
+   *  the message. Shared by the combat detail UI and the regression round. */
+  function spendCombatSlot(cb, L) {
+    if (!cb || !cb.combatSpellSlots || !cb.combatSpellSlots[L]) return false;
+    const s = cb.combatSpellSlots[L];
+    if ((s.used || 0) >= (s.max || 0)) return false;
+    s.used = Math.min(s.max || 0, (s.used || 0) + 1);
     return true;
   }
 
@@ -8384,6 +8630,13 @@ function parseAttackLines(ch) {
         try { loadL20TestRoster(); } catch (e) { console.warn(e); toast('L20 test roster failed'); }
       });
     }
+    const regBtn = document.querySelector('#combat-regression-btn');
+    if (regBtn && !regBtn.dataset.wired) {
+      regBtn.dataset.wired = '1';
+      regBtn.addEventListener('click', function() {
+        try { runCombatRegression(); } catch (e) { console.warn(e); toast('Regression round failed: ' + (e && e.message)); }
+      });
+    }
     if (impBtn && impFile && !impBtn.dataset.wired) {
       impBtn.dataset.wired = '1';
       impBtn.addEventListener('click', function() { impFile.click(); });
@@ -12451,9 +12704,7 @@ function parseAttackLines(ch) {
     panel.querySelectorAll('.cd-slot-spend').forEach(btn => {
       btn.addEventListener('click', () => {
         const L = btn.dataset.slot;
-        if (!cb.combatSpellSlots || !cb.combatSpellSlots[L]) return;
-        const s = cb.combatSpellSlots[L];
-        s.used = Math.min(s.max, (s.used || 0) + 1);
+        if (!spendCombatSlot(cb, L)) return;
         syncCombatResourcesToCharacter(cb); try { save(); } catch(e) {} renderCombat();
       });
     });
@@ -12478,8 +12729,7 @@ function parseAttackLines(ch) {
         || panel.querySelector('#cr-spell-slot')?.value
         || '';
       if (!L || L === '0' || !cb.combatSpellSlots || !cb.combatSpellSlots[L]) { toast('No slot available at that level'); return; }
-      const s = cb.combatSpellSlots[L];
-      if ((s.used || 0) >= s.max) { toast('No slots left at this level'); return; }
+      if (!spendCombatSlot(cb, L)) { toast('No slots left at this level'); return; }
       // Spending a leveled slot is casting — costs 1 Action unless already paid this turn for a cast
       if (cb.actionsMax == null) cb.actionsMax = 1;
       if (cb.actionsUsed == null) cb.actionsUsed = 0;
@@ -12502,7 +12752,6 @@ function parseAttackLines(ch) {
           cb.lastAction = 'Cast (slot L' + L + ')';
         }
       }
-      s.used = (s.used || 0) + 1;
       const act = window.__activeCombatAction;
       const left = Math.max(0, (Number(cb.actionsMax) || 1) - (Number(cb.actionsUsed) || 0));
       appendLog('Spent L' + L + ' slot' + (act ? ' for ' + act.name : '') + ' · Action ' + cb.actionsUsed + '/' + cb.actionsMax);
