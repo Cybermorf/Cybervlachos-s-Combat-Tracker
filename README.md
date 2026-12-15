@@ -11,6 +11,7 @@ Live site: [cybermorf.github.io/Cybervlachos-s-Combat-Tracker](https://cybermorf
 - Initiative list with HP, AC, initiative, and conditions.
 - A turn is split into start of turn, movement, action, bonus action, and end of turn. Movement does not have to finish before the action.
 - Action budget follows level and multiclass (Extra Attack, Action Surge, Haste). Casting a leveled spell spends that action. Weapon attacks and spells share it.
+- Cover applies to attacks. Half cover gives the target +2 AC and three-quarters +5, per 5e. The hit and miss lines show the raised AC and the bonus, and damage checks use it.
 - Bonus actions list what the creature can actually use (Rage, Second Wind, and the rest) and only one is allowed unless a feature grants another.
 - Reactions stay available after the turn ends, including opportunity attacks. The Opportunity Attack button grants the extra attack.
 - Legendary actions and legendary resistance are for NPCs and villains, not player characters. Legendary resistance is offered on a failed save when the creature has uses left.
@@ -45,6 +46,7 @@ Slots for that class are filled at the same time. Attack counts are not changed.
 - Token size from Tiny to Gargantuan, plus a custom token image.
 - Fog of war, Fog all, Reveal all, brush reveal, reveal around a token, and reveal around the party. Fog starts on for the shared map and the player view.
 - Wall sight from the file's `line_of_sight` walls. It can be turned off. Open doors are not walls. Closed doors block sight. On the player view, only cells the party can see are clear. The DM map can show the wall lines under the fog.
+- Difficult terrain toggle on the map toolbar. When on, movement costs double: steps move 10 ft instead of 5, still capped at speed. The flag is part of the map state and syncs to other open map windows.
 - Ruler, ping, and area-effect shapes.
 - The DM can pop the map out. The player opens a room code, lands on the map, and gets a combat panel for their own character only.
 - Token movement syncs both ways between the main map, the DM popout, and the player popout.
@@ -96,11 +98,11 @@ Static site. GitHub Pages serves the `main` branch.
 - **Doors.** With the token tool, click a door on the map to open or close it (DM only). An open door does not block sight and drops out of the wall overlay; closed doors draw in orange. Toggling a door updates visibility at once, logs it, and notifies other open map windows.
 - **Faster rounds.** The *Spend All & End* button spends movement, action, bonus action, and attacks for the active creature, then ends the turn. Conditions show on the token and tick down at the start of the creature's turn.
 - **Lights.** UVTT lights are parsed from the map file (grid or pixel positions, tolerant of several shapes), drawn as a warm glow under fog of war, and synced to other open map windows. A light brightens its room only when a player can see its source: the token's sight plus the lights in view, not one radius for the whole map. Wall sight stays optional.
+- **Cover and difficult terrain.** The cover dropdown (none, half, three-quarters) now raises the target's AC in attack resolution: +2 and +5 per the 5e SRD. The hit and miss lines show the bonus, and the damage flow checks the raised AC. Difficult terrain is a map toggle that doubles movement cost (10 ft steps); the flag syncs to other open map windows like the other map controls.
 
 ### Next
 
 These are not in the app yet.
 
-1. **Cover and difficult terrain**, if the table uses them every fight.
-2. **One regression button.** Load the level-20 roster and run one scripted round that checks attack budget, a spell, a save, Rage, concentration, legendary resistance, and an opportunity attack. The same checks apply to any imported roster.
-3. **Later.** Live Dungeon Alchemist sync, and two-way import with Foundry VTT or Roll20. Neither of those is next. The items above come first.
+1. **One regression button.** Load the level-20 roster and run one scripted round that checks attack budget, a spell, a save, Rage, concentration, legendary resistance, and an opportunity attack. The same checks apply to any imported roster.
+2. **Later.** Live Dungeon Alchemist sync, and two-way import with Foundry VTT or Roll20. Neither of those is next. The items above come first.

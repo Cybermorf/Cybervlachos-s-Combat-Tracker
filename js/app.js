@@ -9020,6 +9020,7 @@ function parseAttackLines(ch) {
       attackOnly: true
     });
     let acVal = parseInt((document.getElementById('cr-ac') || {}).value, 10);
+    let tgtCover = 0;
     try {
       const c = getActive();
       const combat = c ? getCombat(c) : null;
@@ -9027,6 +9028,7 @@ function parseAttackLines(ch) {
       if (sel && sel.selectedOptions && sel.selectedOptions.length && combat) {
         const idx = parseInt(sel.selectedOptions[0].value, 10);
         const tgt = combat.combatants[idx];
+        if (tgt) tgtCover = coverBonusFor(tgt);
         if (tgt && tgt.ac != null && (isNaN(acVal) || acVal === 0)) {
           acVal = parseInt(tgt.ac, 10);
           const acInput = document.getElementById('cr-ac');
@@ -9034,11 +9036,13 @@ function parseAttackLines(ch) {
         }
       }
     } catch (e) {}
+    if (!isNaN(acVal) && tgtCover > 0) acVal += tgtCover; // cover raises the target's AC
     let hits = false;
     let hitLine = '';
     if (!isNaN(acVal)) {
       hits = res.isFumble ? false : (res.isCrit || res.hitTotal >= acVal);
-      hitLine = hits ? (' · HIT vs AC ' + acVal) : (' · MISS vs AC ' + acVal);
+      const covNote = tgtCover > 0 ? (' (+' + tgtCover + ' cover)') : '';
+      hitLine = hits ? (' · HIT vs AC ' + acVal + covNote) : (' · MISS vs AC ' + acVal + covNote);
     } else {
       hitLine = ' · set Target AC to resolve hit';
       hits = false;
@@ -9825,6 +9829,19 @@ function parseAttackLines(ch) {
     // Cover
     const cover = Number(target.cover) || 0; // 0, 2 half, 5 three-quarters
     return { adv, dis, cover, notes };
+  }
+
+  /** Cover bonus for a combatant: 0 none, 2 half cover, 5 three-quarters cover. */
+  function coverBonusFor(cb) {
+    return Math.max(0, Math.min(5, Number(cb && cb.cover) || 0));
+  }
+
+  /** True when the loaded map is flagged difficult terrain (movement costs double). */
+  function difficultTerrainOn() {
+    try {
+      const m = typeof getCombatMap === 'function' ? getCombatMap() : null;
+      return !!(m && m.difficultTerrain);
+    } catch (e) { return false; }
   }
 
   function rollD20WithAdv(adv, dis) {
@@ -11751,22 +11768,28 @@ function parseAttackLines(ch) {
       });
       // Prefer selected target AC if present
       let acVal = parseInt(panel.querySelector('#cr-ac')?.value, 10);
+      let tgtCover = 0;
       try {
         const packs = typeof getSelectedTargets === 'function' ? getSelectedTargets() : [];
-        if (packs && packs[0] && packs[0].target && packs[0].target.ac != null) {
-          const tac = parseInt(packs[0].target.ac, 10);
-          if (!isNaN(tac)) {
-            acVal = tac;
-            const acInput = panel.querySelector('#cr-ac');
-            if (acInput && !acInput.value) acInput.value = String(tac);
+        if (packs && packs[0] && packs[0].target) {
+          tgtCover = coverBonusFor(packs[0].target);
+          if (packs[0].target.ac != null) {
+            const tac = parseInt(packs[0].target.ac, 10);
+            if (!isNaN(tac)) {
+              acVal = tac;
+              const acInput = panel.querySelector('#cr-ac');
+              if (acInput && !acInput.value) acInput.value = String(tac);
+            }
           }
         }
       } catch (e) {}
+      if (!isNaN(acVal) && tgtCover > 0) acVal += tgtCover; // cover raises the target's AC
       let hits = false;
       let hitLine = '';
       if (!isNaN(acVal)) {
         hits = res.isFumble ? false : (res.isCrit || res.hitTotal >= acVal);
-        hitLine = hits ? ` · <strong style="color:#8d8">HIT</strong> vs AC ${acVal}` : ` · <strong style="color:#c66">MISS</strong> vs AC ${acVal}`;
+        const covNote = tgtCover > 0 ? ` (+${tgtCover} cover)` : '';
+        hitLine = hits ? ` · <strong style="color:#8d8">HIT</strong> vs AC ${acVal}${covNote}` : ` · <strong style="color:#c66">MISS</strong> vs AC ${acVal}${covNote}`;
       } else {
         hitLine = ' · <span class="muted">set Target AC to resolve hit</span>';
         hits = false;
@@ -12540,15 +12563,17 @@ function parseAttackLines(ch) {
     });
     panel.querySelector('#cd-move-dec')?.addEventListener('click', () => {
       const sp = typeof parseSpeed === 'function' ? parseSpeed(cb.speed) : 30;
+      const step = difficultTerrainOn() ? 10 : 5; // difficult terrain costs double
       cb.speed = sp;
-      cb.moveUsed = Math.max(0, (Number(cb.moveUsed) || 0) - 5);
+      cb.moveUsed = Math.max(0, (Number(cb.moveUsed) || 0) - step);
       try { save(); } catch (e) {}
       refreshCombatDetail();
     });
     panel.querySelector('#cd-move-inc')?.addEventListener('click', () => {
       const sp = typeof parseSpeed === 'function' ? parseSpeed(cb.speed) : 30;
+      const step = difficultTerrainOn() ? 10 : 5; // difficult terrain costs double
       cb.speed = sp;
-      cb.moveUsed = Math.min(sp, (Number(cb.moveUsed) || 0) + 5);
+      cb.moveUsed = Math.min(sp, (Number(cb.moveUsed) || 0) + step);
       try { save(); } catch (e) {}
       refreshCombatDetail();
     });
@@ -16479,6 +16504,7 @@ function escapeHtml(str) {
       height: map.height,
       walls: map.walls || [],
       lights: (map.lights || []).map(function(lt) { return { x: lt.x, y: lt.y, radius: lt.radius, color: lt.color || null }; }),
+      difficultTerrain: !!map.difficultTerrain,
       tokens: JSON.parse(JSON.stringify(map.tokens || {})),
       aoe: map.aoe || null,
       scale: map.scale || 1,
@@ -17084,6 +17110,13 @@ function escapeHtml(str) {
               if (btn) btn.textContent = map.losEnabled ? 'Wall sight on' : 'Wall sight off';
             } catch (e) {}
           }
+          if (msg.map.difficultTerrain != null) {
+            map.difficultTerrain = !!msg.map.difficultTerrain;
+            try {
+              const btn = document.getElementById('map-terrain-toggle');
+              if (btn) btn.textContent = map.difficultTerrain ? 'Difficult terrain on' : 'Difficult terrain off';
+            } catch (e) {}
+          }
           if (msg.map.fogRevealed) map.fogRevealed = msg.map.fogRevealed;
           if (msg.map.mediaRev != null) map.mediaRev = msg.map.mediaRev;
           try { applyRemoteMapMedia(Object.assign({ reason: msg.reason }, msg.map)); } catch (e) {}
@@ -17107,7 +17140,7 @@ function escapeHtml(str) {
     document.addEventListener('click', (ev) => {
       const t = ev.target && ev.target.closest && (ev.target.closest('#vtt-create-room') || ev.target.closest('#vtt-join-player') ||
         ev.target.closest('#map-fog-toggle') || ev.target.closest('#map-fog-reveal') ||
-        ev.target.closest('#map-fog-hide') || ev.target.closest('#map-fog-reset') || ev.target.closest('#map-fog-reveal-all') || ev.target.closest('#map-los-toggle'));
+        ev.target.closest('#map-fog-hide') || ev.target.closest('#map-fog-reset') || ev.target.closest('#map-fog-reveal-all') || ev.target.closest('#map-los-toggle') || ev.target.closest('#map-terrain-toggle'));
       if (!t) return;
       const id = t.id;
       try {
@@ -17139,7 +17172,7 @@ function escapeHtml(str) {
           try { broadcastVttState('player-open'); } catch (e) {}
           return;
         }
-        if (id === 'map-fog-toggle' || id === 'map-fog-reveal' || id === 'map-fog-hide' || id === 'map-fog-reset' || id === 'map-fog-reveal-all' || id === 'map-los-toggle') {
+        if (id === 'map-fog-toggle' || id === 'map-fog-reveal' || id === 'map-fog-hide' || id === 'map-fog-reset' || id === 'map-fog-reveal-all' || id === 'map-los-toggle' || id === 'map-terrain-toggle') {
           if (typeof isPlayerRole === 'function' && isPlayerRole()) { toast('Players cannot edit fog'); return; }
           ensureCombatWorkspace();
           const map = getCombatMap();
@@ -17165,6 +17198,11 @@ function escapeHtml(str) {
             const btn = document.getElementById('map-los-toggle');
             if (btn) btn.textContent = map.losEnabled ? 'Wall sight on' : 'Wall sight off';
             toast(map.losEnabled ? 'Wall sight ON' : 'Wall sight OFF — manual fog only');
+          } else if (id === 'map-terrain-toggle') {
+            map.difficultTerrain = !map.difficultTerrain;
+            const btn = document.getElementById('map-terrain-toggle');
+            if (btn) btn.textContent = map.difficultTerrain ? 'Difficult terrain on' : 'Difficult terrain off';
+            toast(map.difficultTerrain ? 'Difficult terrain ON — movement costs double' : 'Difficult terrain OFF');
           } else if (id === 'map-fog-reveal') {
             window.__mapFogTool = window.__mapFogTool === 'reveal' ? null : 'reveal';
             if (window.__mapFogTool) map.fogEnabled = true;
