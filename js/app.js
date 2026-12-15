@@ -15688,8 +15688,20 @@ function escapeHtml(str) {
     (Array.isArray(data.portals) ? data.portals : []).forEach(p => {
       (p.bounds || []).forEach(pt => { const q = uvttPt(pt); if (q) rawPts.push(q); });
     });
+    // Lights: tolerate common VTT shapes (lights / light_sources). Light
+    // positions join the grid-vs-pixel heuristic below, like walls do.
+    const rawLights = Array.isArray(data.lights) ? data.lights
+      : (Array.isArray(data.light_sources) ? data.light_sources
+      : (Array.isArray(data.lightSources) ? data.lightSources : []));
+    const lightPts = [];
+    rawLights.forEach(l => {
+      if (!l || typeof l !== 'object') return;
+      const q = uvttPt(l.x != null || l.y != null ? l : (l.pos || l.center || l.location || l.position || l.point || null));
+      if (q) lightPts.push(q);
+    });
     let maxC = 0;
     rawPts.forEach(q => { maxC = Math.max(maxC, Math.abs(q.x), Math.abs(q.y)); });
+    lightPts.forEach(q => { maxC = Math.max(maxC, Math.abs(q.x), Math.abs(q.y)); });
     const gridSpan = Math.max(Number(mapSize.x) || 0, Number(mapSize.y) || 0, 1);
     // Dungeon Alchemist stores walls in grid squares. Dungeondraft often stores pixels.
     const gridSpace = maxC > 0 && maxC <= gridSpan * 2.5;
@@ -15711,12 +15723,29 @@ function escapeHtml(str) {
       if (!p.bounds || p.bounds.length < 2) return;
       pushSeg(p.bounds[0], p.bounds[1], { door: true, closed: p.closed !== false });
     });
+    // Build the lights from the shapes collected above.
+    const lights = [];
+    rawLights.forEach(l => {
+      if (!l || typeof l !== 'object') return;
+      const pos = uvttPt(l.x != null || l.y != null ? l : (l.pos || l.center || l.location || l.position || l.point || null));
+      if (!pos) return;
+      let r = Number(l.radius != null ? l.radius : (l.size != null ? l.size : (l.distance != null ? l.distance : l.r)));
+      if (!isFinite(r) || r <= 0) r = 1; // default: one grid square
+      const color = l.color != null ? l.color : (l.tint != null ? l.tint : (l.light_color != null ? l.light_color : null));
+      lights.push({
+        x: pos.x * mul, y: pos.y * mul,
+        radius: gridSpace ? r * pixels : r,
+        color: color || null
+      });
+    });
     return {
       imageDataUrl: dataUrl,
       gridSize: pixels,
       walls,
       wallCount: walls.filter(w => !w.door).length,
       doorCount: walls.filter(w => w.door).length,
+      lights,
+      lightCount: lights.length,
       width: (Number(mapSize.x) || 0) * pixels,
       height: (Number(mapSize.y) || 0) * pixels,
       raw: data
@@ -16228,6 +16257,7 @@ function escapeHtml(str) {
     const key = origins.map(function(o) { return Math.round(o.x) + ',' + Math.round(o.y); }).join('|')
       + '#' + ft + '#' + walls.length
       + '#d' + (map.walls || []).reduce(function(n, w) { return n + (w && w.door && w.closed === false ? 1 : 0); }, 0)
+      + '#L' + (Array.isArray(map.lights) ? map.lights : []).reduce(function(s2, lt) { return s2 + Math.round(Number(lt && lt.x)) + ',' + Math.round(Number(lt && lt.y)) + ',' + Math.round(Number(lt && lt.radius)) + ';'; }, '')
       + '#' + g + '#' + ox + '#' + oy;
     if (window.__losKey === key && window.__losCells) return window.__losCells;
     const visible = {};
@@ -16252,6 +16282,40 @@ function escapeHtml(str) {
         }
       }
     });
+    // Lights brighten rooms: a light reveals its glow only when its source is
+    // within sight of some origin and not hidden behind a wall.
+    const lights = Array.isArray(map.lights) ? map.lights : [];
+    lights.forEach(function(lt) {
+      if (!lt || lt.x == null || lt.y == null) return;
+      const lx = Number(lt.x), ly = Number(lt.y);
+      const lcx = Math.floor((lx - ox) / g);
+      const lcy = Math.floor((ly - oy) / g);
+      let srcSeen = false;
+      for (let i = 0; i < origins.length && !srcSeen; i++) {
+        const o = origins[i];
+        const ocx = Math.floor((o.x - ox) / g);
+        const ocy = Math.floor((o.y - oy) / g);
+        const ddx = lcx - ocx, ddy = lcy - ocy;
+        if (ddx * ddx + ddy * ddy > reach * reach) continue;
+        let blocked = false;
+        for (let j = 0; j < walls.length; j++) {
+          const w = walls[j];
+          if (segmentsBlockSight(o.x, o.y, lx, ly, Number(w.x1), Number(w.y1), Number(w.x2), Number(w.y2))) {
+            blocked = true;
+            break;
+          }
+        }
+        if (!blocked) srcSeen = true;
+      }
+      if (!srcSeen) return;
+      const lr = Math.max(1, Math.round(Number(lt.radius) / g));
+      for (let dy = -lr; dy <= lr; dy++) {
+        for (let dx = -lr; dx <= lr; dx++) {
+          if (dx * dx + dy * dy > lr * lr) continue;
+          visible[(lcx + dx) + ',' + (lcy + dy)] = true;
+        }
+      }
+    });
     window.__losKey = key;
     window.__losCells = visible;
     return visible;
@@ -16271,6 +16335,54 @@ function escapeHtml(str) {
       ctx.moveTo(Number(w.x1) * scale, Number(w.y1) * scale);
       ctx.lineTo(Number(w.x2) * scale, Number(w.y2) * scale);
       ctx.stroke();
+    });
+    ctx.restore();
+  }
+
+  /** Normalize a light color to an "r,g,b" string. Tolerant of hex, arrays, rgb strings. */
+  function normalizeLightColor(c) {
+    if (c == null) return '255,214,140'; // warm default
+    if (Array.isArray(c)) {
+      const r = Number(c[0]), g = Number(c[1]), b = Number(c[2]);
+      if (isFinite(r) && isFinite(g) && isFinite(b)) return Math.round(r) + ',' + Math.round(g) + ',' + Math.round(b);
+      return '255,214,140';
+    }
+    const s = String(c).trim();
+    if (/^#?[0-9a-f]{6}$/i.test(s)) {
+      const h = s.replace('#', '');
+      return parseInt(h.slice(0, 2), 16) + ',' + parseInt(h.slice(2, 4), 16) + ',' + parseInt(h.slice(4, 6), 16);
+    }
+    if (/^#?[0-9a-f]{3}$/i.test(s)) {
+      const h = s.replace('#', '');
+      return parseInt(h[0] + h[0], 16) + ',' + parseInt(h[1] + h[1], 16) + ',' + parseInt(h[2] + h[2], 16);
+    }
+    const nums = s.match(/\d+/g);
+    if (nums && nums.length >= 3) return Number(nums[0]) + ',' + Number(nums[1]) + ',' + Number(nums[2]);
+    return '255,214,140';
+  }
+
+  /** Draw light glows (radial gradients). Fog of war covers lights in hidden cells. */
+  function drawLightsOverlay(ctx, map, scale) {
+    if (!ctx || !map || !Array.isArray(map.lights) || !map.lights.length) return;
+    const s = Number(scale) || 1;
+    const g = (Number(map.gridSize) || 70) * s;
+    const ox = (Number(map.gridOffsetX) || 0) * s;
+    const oy = (Number(map.gridOffsetY) || 0) * s;
+    ctx.save();
+    map.lights.forEach(function(lt) {
+      if (!lt || lt.x == null || lt.y == null) return;
+      const cx = ox + Number(lt.x) * s;
+      const cy = oy + Number(lt.y) * s;
+      const rad = Math.max(g * 0.75, Number(lt.radius) * s);
+      const rgb = normalizeLightColor(lt.color);
+      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+      grad.addColorStop(0, 'rgba(' + rgb + ',0.34)');
+      grad.addColorStop(0.55, 'rgba(' + rgb + ',0.16)');
+      grad.addColorStop(1, 'rgba(' + rgb + ',0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fill();
     });
     ctx.restore();
   }
@@ -16366,6 +16478,7 @@ function escapeHtml(str) {
       width: map.width,
       height: map.height,
       walls: map.walls || [],
+      lights: (map.lights || []).map(function(lt) { return { x: lt.x, y: lt.y, radius: lt.radius, color: lt.color || null }; }),
       tokens: JSON.parse(JSON.stringify(map.tokens || {})),
       aoe: map.aoe || null,
       scale: map.scale || 1,
@@ -18208,7 +18321,8 @@ function escapeHtml(str) {
       }
     }
 
-    // Fog of war (on top of map/tokens in unrevealed cells)
+    // Light glows first, then walls and fog (fog hides lights in dark cells)
+    try { drawLightsOverlay(ctx, map, scale); } catch (e) {}
     try { drawWallOverlay(ctx, map, scale); } catch (e) {}
     try { drawFogOfWar(ctx, canvas, map, scale); } catch (e) {}
 
@@ -18969,6 +19083,7 @@ function escapeHtml(str) {
             else toast('UVTT has no image — import image separately');
             map.gridSize = parsed.gridSize || 70;
             map.walls = parsed.walls || [];
+            map.lights = parsed.lights || [];
             map.tokens = map.tokens || {};
             map.aoe = null;
             map._fitSrcW = null; map._fitSrcH = null; map.scale = null;
@@ -18976,7 +19091,7 @@ function escapeHtml(str) {
             if (gs) gs.value = String(map.gridSize);
             try { save(); } catch (err) { console.warn(err); }
             renderBattleMap();
-            toast('UVTT imported (' + ((map.walls||[]).filter(function(w){return w && !w.door;}).length) + ' walls, ' + ((map.walls||[]).filter(function(w){return w && w.door;}).length) + ' doors)');
+            toast('UVTT imported (' + ((map.walls||[]).filter(function(w){return w && !w.door;}).length) + ' walls, ' + ((map.walls||[]).filter(function(w){return w && w.door;}).length) + ' doors, ' + ((map.lights||[]).length) + ' lights)');
             try {
               if (map.imageDataUrl || map.mediaType === 'image' || map.mediaType === 'video') publishMapMedia('map-uvtt');
             } catch (e) {}
@@ -19776,13 +19891,14 @@ getElementById('map-clear-aoe')?.addEventListener('click', () => {
             else toast('UVTT has no image — import image separately');
             map.gridSize = parsed.gridSize || 70;
             map.walls = parsed.walls || [];
+            map.lights = parsed.lights || [];
             map.tokens = map.tokens || {};
             map.aoe = null;
             const gs = document.getElementById('map-grid-size');
             if (gs) gs.value = String(map.gridSize);
             try { save(); } catch (err) { console.warn(err); }
             renderBattleMap();
-            toast('UVTT imported (' + ((map.walls||[]).filter(function(w){return w && !w.door;}).length) + ' walls, ' + ((map.walls||[]).filter(function(w){return w && w.door;}).length) + ' doors)');
+            toast('UVTT imported (' + ((map.walls||[]).filter(function(w){return w && !w.door;}).length) + ' walls, ' + ((map.walls||[]).filter(function(w){return w && w.door;}).length) + ' doors, ' + ((map.lights||[]).length) + ' lights)');
             try {
               if (map.imageDataUrl || map.mediaType === 'image' || map.mediaType === 'video') publishMapMedia('map-uvtt');
             } catch (e) {}
