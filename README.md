@@ -90,10 +90,15 @@ Static site. GitHub Pages serves the `main` branch.
 
 ## Roadmap
 
+### Done
+
+- **Finish casting.** Each creature keeps its real cantrips, prepared spells, and a record of spells already cast this combat (shown in the spell panel). A second leveled spell in the same turn is refused. Casting an area spell auto-fills the map AoE shape, size, save, damage type, and dice from the spell text, and the combat log records the spell, the slot used, the save, and the result.
+
+### Next
+
 These are not in the app yet.
 
-1. **Finish casting.** Keep the creature's real cantrips, prepared spells, and the spells already cast. A second leveled spell in the same turn is refused. An area spell fills the shape, size, save, and damage from the spell, and the log records the spell, the slot, the save, and the result.
-2. **Doors and lights.** Click a door to open or close it. An open door does not block sight. Lights from the VTT file brighten those rooms. What a player sees is that token's sight plus the lights they can see, not one radius for the whole map. Wall sight stays optional.
-3. **Faster rounds.** One button that spends movement, action, and bonus action, then ends the turn. Conditions show on the token and tick down at the start of the creature's turn. Cover and difficult terrain, if the table uses them every fight.
-4. **One regression button.** Load the level-20 roster and run one scripted round that checks attack budget, a spell, a save, Rage, concentration, legendary resistance, and an opportunity attack. The same checks apply to any imported roster.
-5. **Later.** Live Dungeon Alchemist sync, and two-way import with Foundry VTT or Roll20. Neither of those is next. The four items above come first.
+1. **Doors and lights.** Click a door to open or close it. An open door does not block sight. Lights from the VTT file brighten those rooms. What a player sees is that token's sight plus the lights they can see, not one radius for the whole map. Wall sight stays optional.
+2. **Faster rounds.** One button that spends movement, action, and bonus action, then ends the turn. Conditions show on the token and tick down at the start of the creature's turn. Cover and difficult terrain, if the table uses them every fight.
+3. **One regression button.** Load the level-20 roster and run one scripted round that checks attack budget, a spell, a save, Rage, concentration, legendary resistance, and an opportunity attack. The same checks apply to any imported roster.
+4. **Later.** Live Dungeon Alchemist sync, and two-way import with Foundry VTT or Roll20. Neither of those is next. The three items above come first.

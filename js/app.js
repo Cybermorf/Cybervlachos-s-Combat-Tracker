@@ -3438,7 +3438,8 @@ function spendAction(cb, label) {
         legendaryActionReady: !!cb.legendaryActionReady,
         opportunityAttackReady: !!cb.opportunityAttackReady,
         turnPhase: cb.turnPhase || 'active',
-        extraActionsGranted: Number(cb.extraActionsGranted) || 0
+        extraActionsGranted: Number(cb.extraActionsGranted) || 0,
+        leveledSpellCastThisTurn: !!cb.leveledSpellCastThisTurn
       };
     } catch (e) {}
   }
@@ -3472,6 +3473,7 @@ function spendAction(cb, label) {
         else cb.turnPhase = row.turnPhase;
       }
       if (row.extraActionsGranted != null) cb.extraActionsGranted = Math.max(Number(cb.extraActionsGranted) || 0, Number(row.extraActionsGranted) || 0);
+      if (row.leveledSpellCastThisTurn != null) cb.leveledSpellCastThisTurn = !!(cb.leveledSpellCastThisTurn || row.leveledSpellCastThisTurn);
     } catch (e) {}
   }
 
@@ -3546,6 +3548,8 @@ function beginCombatantTurn(cb, ch) {
     cb.disengage = false;
     cb.dashSpeed = 0;
     cb.lastAction = null;
+    // New turn clears the "leveled spell already cast" gate (2 leveled spells per turn rule)
+    cb.leveledSpellCastThisTurn = false;
     // Clear session/mirror attack counters so UI cannot show 0/max from a prior turn
     try { if (typeof clearSessionAttacksUsed === 'function') clearSessionAttacksUsed(cb); } catch (e) {}
     try {
@@ -4359,6 +4363,13 @@ function beginCombatantTurn(cb, ch) {
         <button type="button" class="btn primary btn-tiny" id="cr-spell-cast">Cast spell</button>
       </div>
       <p class="muted small" id="cr-spell-hint">Casting marks Action, Bonus, or Reaction from the spell’s casting time. Upcast spends a higher slot.</p>
+      ${(() => {
+        // Roadmap 1: show the spells already cast this combat (name, slot, round)
+        const castList = (cb && Array.isArray(cb.spellsCastThisCombat) && cb.spellsCastThisCombat.length)
+          ? cb.spellsCastThisCombat.map(c => `${c.name}${Number(c.slot) > 0 ? (' (L' + Number(c.slot) + ')') : ' (cantrip)'} · R${c.round || '?'}`).join(' · ')
+          : '';
+        return castList ? `<p class="muted small">Spells cast this combat: ${escapeHtml(castList)}</p>` : '';
+      })()}
       ${cdMax > 0 ? `<div class="cd-block" style="margin-top:0.5rem;padding-top:0.4rem;border-top:1px solid rgba(196,163,90,0.2)">
         <div class="detail-label">Channel Divinity <span class="muted small">${cdLeft}/${cdMax}</span></div>
         ${cdOpts.map(o => `<button type="button" class="btn secondary btn-tiny cd-option-btn" data-cd="${escapeAttr(o.id)}" style="margin:0.2rem 0.2rem 0 0">${escapeHtml(o.name)}</button>`).join('')}
@@ -8761,6 +8772,83 @@ function parseAttackLines(ch) {
     if (m) return m[1].replace(/\s+/g, '');
     return '1d8';
   }
+
+  // Roadmap 1 (Finish casting): read the AoE shape, size, saving throw, and
+  // damage straight off the spell entry so the map tools can be prefilled
+  // from the spell instead of by hand. Returns null when the spell is not an
+  // area spell.
+  function spellAoeProfile(sp, slotLevel, stats) {
+    const name = String((sp && sp.name) || '');
+    const range = String((sp && sp.range) || '');
+    const desc = String((sp && (sp.description || sp.summary || sp.higher)) || '');
+    // The SRD export carries OCR line-wrap artifacts ("Ra- diant", "Ema- nation");
+    // re-join split words before parsing so shape/save/type scans see real text.
+    // (The export mixes ASCII hyphens with Unicode dashes, so accept both.)
+    const dehyphen = s => String(s || '').replace(/(\w)[\-\u2010-\u2015\u2212]\s+(\w)/g, '$1$2');
+    const blob = dehyphen(range) + ' ' + dehyphen(desc);
+    const lvl = Math.max(Number(sp && sp.level) || 1, Number(slotLevel) || 1);
+    // shape + size — prefer the description text (the range is usually just
+    // "150 feet" with no shape, and must not win over "20-foot-radius Sphere")
+    const SHAPES = 'sphere|cube|cone|line|square|cylinder|emanation';
+    function findAreaSize(text) {
+      let mm = text.match(new RegExp('(\\d+)\\s*-\\s*foot(?:\\s*-\\s*radius|\\s+radius)?\\s+(' + SHAPES + ')', 'i'));
+      if (!mm) mm = text.match(new RegExp('(' + SHAPES + ')[^.]{0,40}?(\\d+)\\s*(?:foot|feet|ft)', 'i'));
+      if (!mm) mm = text.match(new RegExp('(\\d+)\\s*-?\\s*(?:foot|feet|ft)[^.]{0,60}?(' + SHAPES + ')', 'i'));
+      return mm;
+    }
+    let shape = '', ft = 0;
+    let m = findAreaSize(dehyphen(desc)) || findAreaSize(dehyphen(range)) || findAreaSize(blob);
+    if (m) {
+      const a = String(m[1] || '').toLowerCase(), b = String(m[2] || '').toLowerCase();
+      const shapeWord = new RegExp('^(' + SHAPES + ')$').test(a) ? a : (new RegExp('^(' + SHAPES + ')$').test(b) ? b : '');
+      const numWord = /^\d+$/.test(a) ? Number(a) : (/^\d+$/.test(b) ? Number(b) : 0);
+      if (shapeWord) {
+        shape = shapeWord === 'square' ? 'cube' : (shapeWord === 'cylinder' || shapeWord === 'emanation' ? 'sphere' : shapeWord);
+        ft = numWord || 20;
+      }
+    }
+    if (!shape) {
+      // bare "N-foot radius" (e.g. Thunderclap) — treat as a sphere
+      const rm = blob.match(/(\d+)\s*-\s*foot\s+radius\b/i);
+      if (rm) { shape = 'sphere'; ft = Number(rm[1]) || 5; }
+    }
+    if (!shape) {
+      // walls (Blade Barrier, Wall of Fire, Wall of Stone…) draw as a line
+      const wm = blob.match(/wall\b[^.]{0,80}?(\d+)\s*-?\s*(?:foot|feet)/i);
+      if (wm) { shape = 'line'; ft = Number(wm[1]) || 20; }
+    }
+    if (!shape) return null; // not an area spell
+    // saving throw
+    let save = '';
+    const saveMatch = blob.match(/(strength|dexterity|constitution|intelligence|wisdom|charisma)\s+saving throw/i);
+    if (saveMatch) {
+      const map = { strength: 'str', dexterity: 'dex', constitution: 'con', intelligence: 'int', wisdom: 'wis', charisma: 'cha' };
+      save = map[saveMatch[1].toLowerCase()] || '';
+    }
+    // damage type (must match the map-aoe-type options)
+    const types = ['fire', 'cold', 'lightning', 'acid', 'poison', 'necrotic', 'radiant', 'force', 'psychic', 'bludgeoning', 'piercing', 'slashing'];
+    let dmgType = '';
+    for (const t of types) {
+      if (new RegExp('\\b' + t + '\\s+damage\\b', 'i').test(blob)) { dmgType = t; break; }
+    }
+    const dc = stats && stats.dc ? Number(stats.dc) : 10;
+    // Utility area spells (Color Spray, Stinking Cloud…) have no damage dice —
+    // don't invent a formula for them.
+    const hasDamageDice = /\d+\s*d\s*\d+/i.test(blob);
+    const formula = hasDamageDice ? spellDamageDice(sp, lvl) : null;
+    return {
+      name: name || 'spell',
+      slot: Math.max(Number(sp && sp.level) || 0, Number(slotLevel) || 0),
+      shape: shape,
+      ft: ft,
+      save: save,
+      dc: dc,
+      type: dmgType,
+      formula: formula,
+      half: !!save // a save on an area spell normally means half on success
+    };
+  }
+
   function resolveRollAmount(panel, kind) {
     const override = parseInt(panel && panel.querySelector('#cr-apply-amt')?.value, 10);
     if (!isNaN(override) && override > 0) return override;
@@ -12064,6 +12152,11 @@ function parseAttackLines(ch) {
       }
       const override = parseInt(panel.querySelector('#cr-apply-amt')?.value, 10);
       const half = !!panel.querySelector('#cr-half')?.checked;
+      // Roadmap 1: name the spell (and slot) in the log when a spell cast
+      // produced this roll.
+      const spellTag = (window.__lastCombatRoll && window.__lastCombatRoll.isSpell && window.__lastCombatRoll.name)
+        ? (' via ' + window.__lastCombatRoll.name + (Number(window.__lastCombatRoll.slot) > 0 ? (' L' + Number(window.__lastCombatRoll.slot)) : ''))
+        : '';
       packs.forEach(({ target }) => {
         if (kind === 'damage') {
           let amt = resolveRollAmount(panel, 'damage');
@@ -12093,8 +12186,8 @@ function parseAttackLines(ch) {
           if (target.hp === 0) target.deathSaves = target.deathSaves || { successes: 0, failures: 0 };
           if (!target.combatLog) target.combatLog = [];
           target.combatLog.push(`Took ${amt} from ${cb.name || 'attacker'}`);
-          try { appendSharedCombatLog((cb.name || 'Attacker') + ' dealt ' + amt + ' to ' + (target.name || 'target') + ' (now ' + target.hp + '/' + (target.hpMax || '?') + ')', { names: [cb.name, target.name], ids: [cb.id, target.id] }); } catch (e) {}
-          appendLog(`Applied ${amt} damage to ${target.name} (now ${target.hp}/${target.hpMax})`);
+          try { appendSharedCombatLog((cb.name || 'Attacker') + ' dealt ' + amt + ' to ' + (target.name || 'target') + ' (now ' + target.hp + '/' + (target.hpMax || '?') + ')' + spellTag, { names: [cb.name, target.name], ids: [cb.id, target.id] }); } catch (e) {}
+          appendLog(`Applied ${amt} damage to ${target.name}${spellTag ? ' (' + spellTag.replace(/^ via /, '') + ')' : ''} (now ${target.hp}/${target.hpMax})`);
           syncLinkedCharacterHp(target);
         } else if (kind === 'heal') {
           let amt = resolveRollAmount(panel, 'heal');
@@ -12120,7 +12213,7 @@ function parseAttackLines(ch) {
           }
           applyHealToCombatant(target, amt);
           appendLog(`Healed ${target.name} for ${amt} (now ${target.hp}/${target.hpMax})`);
-          try { appendSharedCombatLog((cb.name || 'Healer') + ' healed ' + (target.name || 'ally') + ' for ' + amt, { names: [cb.name, target.name], ids: [cb.id, target.id] }); } catch (e) {}
+          try { appendSharedCombatLog((cb.name || 'Healer') + ' healed ' + (target.name || 'ally') + ' for ' + amt + spellTag, { names: [cb.name, target.name], ids: [cb.id, target.id] }); } catch (e) {}
           syncLinkedCharacterHp(target);
         } else if (kind === 'cond') {
           const cond = (panel.querySelector('#cr-apply-cond-text')?.value || '').trim() || prompt('Condition?', 'poisoned');
@@ -12862,6 +12955,21 @@ function parseAttackLines(ch) {
         const timeRaw = sp && (sp.time || sp.castingTime || sp.casting_time);
         const bucket = castingTimeBucket(timeRaw);
         const spellLabel = (sp && (sp.name || sp.label)) || 'spell';
+        // 2014 rules: action/bonus spell at 1st level or higher means the only
+        // other spells this turn are action cantrips. Reaction spells are exempt.
+        let need = Math.max(Number(sp && sp.level) || 0, Number(slotLevel) || 0);
+        try {
+          const up = panel.querySelector('#cr-upcast-level') || panel.querySelector('#cr-spell-slot') || panel.querySelector('#cr-slot-level');
+          if (up && up.value) need = Math.max(need, parseInt(up.value, 10) || 0);
+        } catch (e) {}
+        const nm = String((sp && (sp.name || sp.label)) || '').toLowerCase();
+        if (need <= 0 && /missile|fireball|shield|mage armor|magic missile/.test(nm)) need = 1;
+        const isLeveled = need >= 1;
+        if (isLeveled && bucket !== 'reaction' && cb.leveledSpellCastThisTurn) {
+          toast('Two leveled spells in one turn — ' + spellLabel + ' is refused. Only a cantrip (Action) is allowed.');
+          appendSharedCombatLog((cb.name || 'Caster') + ': refused ' + spellLabel + ' — two leveled spells in one turn', { names: [cb.name], ids: [cb.id] });
+          return false;
+        }
         if (bucket === 'bonus') {
           if (cb.bonusUsed) {
             toast('Bonus action already used this turn');
@@ -12909,14 +13017,7 @@ function parseAttackLines(ch) {
         }
         {
           // Resolve leveled slot even if sp.level missing on imported spell objects
-          let need = Math.max(Number(sp && sp.level) || 0, Number(slotLevel) || 0);
-          try {
-            const up = panel.querySelector('#cr-upcast-level') || panel.querySelector('#cr-spell-slot') || panel.querySelector('#cr-slot-level');
-            if (up && up.value) need = Math.max(need, parseInt(up.value, 10) || 0);
-          } catch (e) {}
-          // Magic Missile etc. are level 1 minimum when recognized
-          const nm = String((sp && (sp.name || sp.label)) || '').toLowerCase();
-          if (need <= 0 && /missile|fireball|shield|mage armor|magic missile/.test(nm)) need = 1;
+          // (need/nm were computed above for the two-leveled-spell check)
           if (need > 0) {
             if (typeof spendSlot === 'function') {
               if (!spendSlot(need)) return false;
@@ -12924,6 +13025,10 @@ function parseAttackLines(ch) {
               if (!expendCombatSpellSlot(cb, need)) return false;
             }
           }
+        }
+        if (isLeveled && bucket !== 'reaction') {
+          cb.leveledSpellCastThisTurn = true;
+          try { if (typeof persistTurnEconomy === 'function') persistTurnEconomy(cb); } catch (e) {}
         }
         if (sp && sp.concentration) {
           cb.concentrating = sp.name;
@@ -12950,6 +13055,17 @@ function parseAttackLines(ch) {
         }
         if (!applyCastEconomy(sp, slotLevel)) return;
         try { save(); } catch (e) {}
+        // Roadmap 1 (Finish casting): keep the spells already cast this combat
+        // (name, slot level, round) on the combatant.
+        try {
+          if (!Array.isArray(cb.spellsCastThisCombat)) cb.spellsCastThisCombat = [];
+          const slotUsed = Math.max(Number(sp.level) || 0, Number(slotLevel) || 0);
+          const cCast = getActive();
+          const combatCast = cCast ? getCombat(cCast) : null;
+          const roundCast = (combatCast && combatCast.round) || 1;
+          cb.spellsCastThisCombat.push({ name: String(sp.name || sp.label || '').trim(), slot: slotUsed, round: roundCast });
+          if (cb.spellsCastThisCombat.length > 40) cb.spellsCastThisCombat = cb.spellsCastThisCombat.slice(-40);
+        } catch (e) {}
         // Prefill roller for damage / heal
         const mode = panel.querySelector('#cr-mode');
         const hitIn = panel.querySelector('#cr-hit-bonus') || panel.querySelector('#cr-to-hit') || panel.querySelector('#cr-tohit');
@@ -13073,6 +13189,13 @@ function parseAttackLines(ch) {
             });
           } catch (e) {}
         }
+        // Flag the roll as spell-sourced so Apply can label the log line
+        try {
+          const lastR = window.__lastCombatRoll || (window.__lastCombatRoll = {});
+          lastR.isSpell = true;
+          lastR.slot = slotNeed;
+          lastR.spellName = String(sp.name || '').trim();
+        } catch (e) {}
         try { save(); } catch (e) {}
         try { renderCombat(); } catch (e) {}
         const resEl = panel.querySelector('#combat-roll-result');
@@ -13083,6 +13206,31 @@ function parseAttackLines(ch) {
             (sp.concentration ? ' · Concentrating ◎' : '') +
             `<br><span class="muted small">Spell atk +${stats.attack} · DC ${stats.dc}. Use Roll / Apply for effect.</span>`;
         }
+        // Roadmap 1: log the full cast — spell, slot level, casting time, DC/dice
+        try {
+          const bucket = (typeof castingTimeBucket === 'function') ? castingTimeBucket(sp.time) : 'action';
+          const slotTag = (Number(slotNeed) > 0) ? ('L' + Number(slotNeed) + ' slot') : 'cantrip';
+          const bits = [];
+          const last = window.__lastCombatRoll || {};
+          if (isHeal && last.healDice) bits.push('heal ' + last.healDice);
+          else if (last.dmgExpr) bits.push('damage ' + last.dmgExpr);
+          if (!isHeal && !isAuto) bits.push('save DC ' + stats.dc);
+          // Area spells: note the shape/size/save the spell brings to the map
+          try {
+            const cRound = getActive();
+            const combatRound = cRound ? getCombat(cRound) : null;
+            const profile = (typeof spellAoeProfile === 'function') ? spellAoeProfile(sp, slotNeed, stats) : null;
+            if (profile) {
+              bits.push(profile.shape + ' ' + profile.ft + ' ft' + (profile.save ? (' · ' + profile.save.toUpperCase() + ' save') : '') + ' · draw it on the map, then Apply AoE');
+            }
+            if (combatRound) bits.push('R' + (combatRound.round || 1));
+          } catch (e) {}
+          appendSharedCombatLog(
+            (cb.name || 'Caster') + ' casts ' + sp.name + ' (' + slotTag + ' · ' + bucket + ')' +
+            (bits.length ? (' — ' + bits.join(' · ')) : ''),
+            { names: [cb.name], ids: [cb.id] }
+          );
+        } catch (e) {}
         try { save(); } catch (e) {}
         toast('Cast ' + sp.name);
         refreshCombatDetail();
@@ -13257,19 +13405,32 @@ function parseAttackLines(ch) {
     panel.querySelector('#cr-open-map-aoe')?.addEventListener('click', () => {
       let ft = 20;
       let shape = 'sphere';
+      let opts = { combatantId: cb && (cb.id != null ? cb.id : null) };
       const sp = panel.querySelector('#cr-spell-pick');
       if (sp && sp.value !== '' && typeof listCharacterSpellsForCombat === 'function') {
         const list = listCharacterSpellsForCombat(partyChar && (partyChar.spells || partyChar.cantrips || partyChar.preparedSpells || (partyChar.spellIds && partyChar.spellIds.length)) ? partyChar : (cb.spells || cb.cantrips || cb.class || cb.classes ? cb : (partyChar || cb)));
         const entry = list[Number(sp.value)];
-        if (entry && entry.range) {
-          const m = String(entry.range).match(/(\\d+)\\s*(foot|feet|ft)/i);
-          if (m) ft = Number(m[1]);
-          if (/cone/i.test(entry.range + entry.name)) shape = 'cone';
-          if (/line/i.test(entry.range + entry.name)) shape = 'line';
-          if (/cube|square/i.test(entry.description || '')) shape = 'cube';
+        if (entry) {
+          const slotSel = panel.querySelector('#cr-spell-slot');
+          const slotLevel = slotSel ? Number(slotSel.value) || 0 : Math.max(Number(entry.level) || 0, 1);
+          const stats2 = (typeof getSpellAttackAndDC === 'function') ? getSpellAttackAndDC(partyChar || cb) : null;
+          const profile = (typeof spellAoeProfile === 'function') ? spellAoeProfile(entry, slotLevel, stats2) : null;
+          if (profile) {
+            // Roadmap 1: shape, size, save, and damage come from the spell
+            ft = profile.ft || ft;
+            shape = profile.shape || shape;
+            opts.aoeSpell = profile;
+          } else if (entry.range) {
+            // Non-area or unreadable: fall back to the range text (fixed regex)
+            const m = String(entry.range).match(/(\d+)\s*(foot|feet|ft)/i);
+            if (m) ft = Number(m[1]);
+            if (/cone/i.test(entry.range + entry.name)) shape = 'cone';
+            if (/line/i.test(entry.range + entry.name)) shape = 'line';
+            if (/cube|square/i.test(entry.description || '')) shape = 'cube';
+          }
         }
       }
-      openMapForCombat({ combatantId: cb.id, aoeFt: ft, aoeShape: shape });
+      openMapForCombat(Object.assign(opts, { aoeFt: ft, aoeShape: shape }));
     });
 
     });
@@ -15008,6 +15169,11 @@ function escapeHtml(str) {
       map.pendingAoeFt = Number(opts.aoeFt) || 20;
       map.pendingAoeShape = opts.aoeShape || 'sphere';
     }
+    // Roadmap 1 (Finish casting): carry the spell's AoE profile so Apply AoE
+    // can log the spell, the slot, the save, and the result together.
+    if (map && opts.aoeSpell) {
+      map.pendingAoeSpell = Object.assign({}, opts.aoeSpell);
+    }
     if (opts.combatantId) {
       const c = getActive();
       const combat = c ? getCombat(c) : null;
@@ -15025,6 +15191,18 @@ function escapeHtml(str) {
           const val = shape === 'sphere' ? 'aoe-sphere' : ('aoe-' + shape);
           if ([...tool.options].some(o => o.value === val)) tool.value = val;
         }
+        // Auto-fill dice, save, DC, damage type, and half from the spell
+        const sp = opts.aoeSpell || {};
+        const formulaEl = document.getElementById('map-aoe-formula');
+        if (formulaEl && sp.formula) formulaEl.value = String(sp.formula);
+        const saveEl = document.getElementById('map-aoe-save');
+        if (saveEl && sp.save) saveEl.value = String(sp.save);
+        const dcEl = document.getElementById('map-aoe-dc');
+        if (dcEl && sp.dc) dcEl.value = String(Number(sp.dc) || 10);
+        const typeEl = document.getElementById('map-aoe-type');
+        if (typeEl && sp.type && sp.formula && [...typeEl.options].some(o => o.value === sp.type)) typeEl.value = String(sp.type);
+        const halfEl = document.getElementById('map-aoe-half');
+        if (halfEl && sp.half != null) halfEl.checked = !!sp.half;
         if (opts.combatantId) {
           const sel = document.getElementById('map-token-combatant');
           if (sel) sel.value = String(opts.combatantId);
@@ -18521,18 +18699,23 @@ function escapeHtml(str) {
     if (!targets.length) { toast('No tokens in the area'); return; }
     const formula = (document.getElementById('map-aoe-formula') || {}).value || '8d6';
     const mode = (document.getElementById('map-aoe-mode') || {}).value || 'damage';
-    const saveAb = (document.getElementById('map-aoe-save') || {}).value || '';
-    const dc = parseInt((document.getElementById('map-aoe-dc') || {}).value, 10) || 15;
+    // Roadmap 1 (Finish casting): when the AoE came from a spell cast, keep
+    // the spell's save as the default and log spell + slot + save + result.
+    const pend = map.pendingAoeSpell || null;
+    const saveAb = (document.getElementById('map-aoe-save') || {}).value || (pend && pend.save) || '';
+    const dc = parseInt((document.getElementById('map-aoe-dc') || {}).value, 10) || (pend && pend.dc) || 15;
     const half = !!(document.getElementById('map-aoe-half') && document.getElementById('map-aoe-half').checked);
     const rolled = rollDiceFormula(formula);
     const shape = (map.aoe.shape || 'area') + ' ' + (map.aoe.ft || '') + ' ft';
     const dmgType = (document.getElementById('map-aoe-type') || {}).value || '';
+    const spellTag = pend ? (String(pend.name || 'spell') + (Number(pend.slot) > 0 ? ' (L' + Number(pend.slot) + ' slot)' : ' (cantrip)')) : '';
+    const saveTag = (mode !== 'heal' && saveAb) ? (' · DC ' + dc + ' ' + saveAb.toUpperCase() + ' save' + (half ? ' · half on save' : '')) : '';
     const pcs = [];
     targets.forEach(function(cb) {
       try { ensureCombatantTurnState(cb, null); } catch (e) {}
       if (mode === 'heal') {
         applyHealToCombatant(cb, rolled.total);
-        try { appendSharedCombatLog(cb.name + ' heals ' + rolled.total + ' (' + rolled.text + ')'); } catch (e) {}
+        try { appendSharedCombatLog((spellTag ? spellTag + ': ' : '') + cb.name + ' heals ' + rolled.total + ' (' + rolled.text + ')' + saveTag); } catch (e) {}
         return;
       }
       if (half && isPlayerCombatant(cb)) { pcs.push(cb); return; }
@@ -18545,7 +18728,8 @@ function escapeHtml(str) {
         note = ok ? 'saved' : 'failed';
       }
       if (amount > 0) applyDamageToCombatant(cb, amount, { damageType: dmgType });
-      try { appendSharedCombatLog(cb.name + ' takes ' + amount + ' ' + dmgType + ' (' + rolled.text + ')' + (note ? ' — ' + note : '')); } catch (e) {}
+      const tail = (saveTag ? saveTag : '') + (note ? ' — ' + note : '');
+      try { appendSharedCombatLog((spellTag ? spellTag + ': ' : '') + cb.name + ' takes ' + amount + ' ' + dmgType + ' (' + rolled.text + ')' + tail); } catch (e) {}
     });
     if (pcs.length && mode !== 'heal') {
       queuePlayerHalfSaves(pcs, saveAb || 'dex', dc, function(cb, success) {
@@ -18553,13 +18737,15 @@ function escapeHtml(str) {
         if (success && half) amount = Math.floor(rolled.total / 2);
         else if (success && !half) amount = 0;
         if (amount > 0) applyDamageToCombatant(cb, amount, { damageType: dmgType });
-        try { appendSharedCombatLog(cb.name + ' takes ' + amount + ' ' + dmgType + ' (' + rolled.text + ') — ' + (success ? 'saved' : 'failed')); } catch (e) {}
+        try { appendSharedCombatLog((spellTag ? spellTag + ': ' : '') + cb.name + ' takes ' + amount + ' ' + dmgType + ' (' + rolled.text + ')' + saveTag + ' — ' + (success ? 'saved' : 'failed')); } catch (e) {}
         try { save(); } catch (e) {}
         try { broadcastVttState('aoe-save'); } catch (e) {}
         try { renderCombat(); } catch (e) {}
         try { renderMapRoster(); } catch (e) {}
       });
     }
+    // The spell AoE has been applied — drop the pending context
+    try { if (map && pend) { map.pendingAoeSpell = null; } } catch (e) {}
     try { save(); } catch (e) {}
     try { broadcastVttState('aoe-apply'); } catch (e) {}
     try { renderCombat(); } catch (e) {}
