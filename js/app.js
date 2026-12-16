@@ -1090,6 +1090,7 @@
         hp: opts.hp != null ? opts.hp : 100,
         hpMax: opts.hpMax != null ? opts.hpMax : (opts.hp || 100),
         ac: opts.ac || 16,
+        cover: opts.cover || 0,
         conditions: opts.conditions || '',
         legendary: !!opts.legendary,
         legendaryResist: opts.legendaryResist != null ? opts.legendaryResist : null,
@@ -1214,6 +1215,18 @@
         'grant: ' + g1 + ' (reaction ' + oaAtt.reactionUsed + ', ready ' + oaReady + ') · ' +
         'OA attack free (budgets untouched): ' + freeOk + ' · next attack normal: ' + nextOk +
         ' · spent reaction refused: ' + (g2 === false));
+      // 8) Cover on saving throws — only Dexterity saves get the +2/+5 cover bonus
+      var covHalf = mkSandbox('REG HalfCover', 'enemy', { cover: 2 });
+      var covQtr = mkSandbox('REG QtrCover', 'enemy', { cover: 5 });
+      var covNone = mkSandbox('REG NoCover', 'enemy', {});
+      var covHalfDex = coverSaveBonusFor(covHalf, 'dex');
+      var covQtrDex = coverSaveBonusFor(covQtr, 'DEX');
+      var covHalfStr = coverSaveBonusFor(covHalf, 'str');
+      var covNoneDex = coverSaveBonusFor(covNone, 'dex');
+      add('Cover on Dex saves', covHalfDex === 2 && covQtrDex === 5 && covHalfStr === 0 && covNoneDex === 0,
+        'half cover Dex +' + covHalfDex + ' / three-quarters Dex +' + covQtrDex +
+        ' (want +2/+5) · cover on Str save +' + covHalfStr + ' (want 0) · no cover Dex +' + covNoneDex + ' (want 0)');
+
       // Clean up the sessionStorage keys this run created
       try {
         var regKeys = [];
@@ -7955,6 +7968,13 @@ const FEATURE_SECTION = {
   /** Cover bonus for a combatant: 0 none, 2 half cover, 5 three-quarters cover. */
   function coverBonusFor(cb) {
     return Math.max(0, Math.min(5, Number(cb && cb.cover) || 0));
+  }
+
+  /** Cover only aids Dexterity saving throws (5e PHB): +2 half, +5 three-quarters. */
+  function coverSaveBonusFor(cb, ability) {
+    const ab = String(ability || '').toLowerCase();
+    if (ab !== 'dex' && ab !== 'dexterity') return 0;
+    return coverBonusFor(cb);
   }
 
   /** Effective speed after conditions: grappled/restrained/paralyzed/petrified/
@@ -16788,12 +16808,13 @@ function escapeHtml(str) {
     }
     let mod = typeof combatantSaveMod === 'function' ? combatantSaveMod(cb, ability) : 0;
     const blessD = blessDieRoll(cb);
-    mod += blessD;
+    const coverSave = coverSaveBonusFor(cb, ability); // cover aids Dex saves only
+    mod += blessD + coverSave;
     const disSave = (ab === 'str' || ab === 'dex') && combatantHasCondition(cb, 'restrained');
     const r = rollD20WithAdv(false, disSave);
     const total = r.used + mod;
     const ok = total >= dc;
-    const note = (cb.name || 'NPC') + ' ' + ab.toUpperCase() + ' save ' + r.used + (mod >= 0 ? '+' : '') + mod + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success (half)' : ' — fail (full)') + (blessD ? ' (bless +' + blessD + ')' : '') + (disSave ? ' (restrained: disadvantage)' : '');
+    const note = (cb.name || 'NPC') + ' ' + ab.toUpperCase() + ' save ' + r.used + (mod >= 0 ? '+' : '') + mod + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success (half)' : ' — fail (full)') + (blessD ? ' (bless +' + blessD + ')' : '') + (coverSave ? ' (cover +' + coverSave + ')' : '') + (disSave ? ' (restrained: disadvantage)' : '');
     try { appendSharedCombatLog(note); } catch (e) {}
     try { toast(note); } catch (e) {}
     return ok;
@@ -16820,7 +16841,7 @@ function escapeHtml(str) {
         if (d.type === 'request' && typeof isPlayerRole === 'function' && isPlayerRole()) {
           const mine = typeof getClaimedId === 'function' ? getClaimedId() : '';
           if (mine && d.combatantId && String(mine) !== String(d.combatantId)) return;
-          showHalfSavePopup({ id: d.combatantId, name: d.name, str: d.str, dex: d.dex, con: d.con, int: d.int, wis: d.wis, cha: d.cha, conditionList: d.conditionList || [] }, d.ability, d.dc, d.id, function(){});
+          showHalfSavePopup({ id: d.combatantId, name: d.name, cover: d.cover, str: d.str, dex: d.dex, con: d.con, int: d.int, wis: d.wis, cha: d.cha, conditionList: d.conditionList || [] }, d.ability, d.dc, d.id, function(){});
         }
       };
     } catch (e) {}
@@ -16830,13 +16851,14 @@ function escapeHtml(str) {
   function showHalfSavePopup(cb, ability, dc, saveId, onRoll) {
     if (document.querySelector('.half-save-overlay[data-id="' + saveId + '"]')) return;
     const mod = typeof combatantSaveMod === 'function' ? combatantSaveMod(cb, ability) : 0;
+    const coverSave = coverSaveBonusFor(cb, ability); // cover aids Dex saves only
     const overlay = document.createElement('div');
     overlay.className = 'con-check-overlay half-save-overlay';
     overlay.setAttribute('data-id', saveId);
     overlay.innerHTML = '<div class="con-check-card con-check-player">'
       + '<div class="con-check-title">Save for half</div>'
       + '<p><strong>' + (cb.name || 'Character') + '</strong> — ' + String(ability || 'dex').toUpperCase() + ' save</p>'
-      + '<p class="con-check-dc">DC <strong>' + dc + '</strong> · ' + String(ability || 'DEX').toUpperCase() + ' ' + (mod >= 0 ? '+' : '') + mod + '</p>'
+      + '<p class="con-check-dc">DC <strong>' + dc + '</strong> · ' + String(ability || 'DEX').toUpperCase() + ' ' + (mod >= 0 ? '+' : '') + mod + (coverSave ? ' (+' + coverSave + ' cover)' : '') + '</p>'
       + '<button type="button" class="con-d20-btn" id="half-d20-' + saveId + '">d20</button>'
       + '<p class="muted small">Press the die to roll. Success takes half damage.</p>'
       + '<div class="con-check-result" hidden></div></div>';
@@ -16858,16 +16880,16 @@ function escapeHtml(str) {
           const r = rollD20WithAdv(false, disSave);
           const d20 = r.used;
           const blessD = blessDieRoll(cb);
-          const modTotal = mod + blessD;
+          const modTotal = mod + blessD + coverSave;
           const total = d20 + modTotal;
           const ok = total >= dc;
           dieBtn.textContent = String(d20);
           const box = overlay.querySelector('.con-check-result');
           if (box) {
             box.hidden = false;
-            box.textContent = d20 + (modTotal >= 0 ? '+' : '') + modTotal + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success, half damage' : ' — fail, full damage') + (blessD ? ' (bless +' + blessD + ')' : '') + (disSave ? ' (restrained: disadvantage)' : '');
+            box.textContent = d20 + (modTotal >= 0 ? '+' : '') + modTotal + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success, half damage' : ' — fail, full damage') + (blessD ? ' (bless +' + blessD + ')' : '') + (coverSave ? ' (cover +' + coverSave + ')' : '') + (disSave ? ' (restrained: disadvantage)' : '');
           }
-          const text = (cb.name || 'PC') + ' ' + String(ability || 'DEX').toUpperCase() + ' save ' + d20 + (modTotal >= 0 ? '+' : '') + modTotal + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success (half)' : ' — fail (full)') + (blessD ? ' (bless +' + blessD + ')' : '') + (disSave ? ' (restrained: disadvantage)' : '');
+          const text = (cb.name || 'PC') + ' ' + String(ability || 'DEX').toUpperCase() + ' save ' + d20 + (modTotal >= 0 ? '+' : '') + modTotal + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success (half)' : ' — fail (full)') + (blessD ? ' (bless +' + blessD + ')' : '') + (coverSave ? ' (cover +' + coverSave + ')' : '') + (disSave ? ' (restrained: disadvantage)' : '');
           try { appendSharedCombatLog(text); } catch (e) {}
           try {
             const bc = halfSaveChannel();
@@ -16906,6 +16928,7 @@ function escapeHtml(str) {
         const bc = halfSaveChannel();
         if (bc) bc.postMessage({
           type: 'request', id: saveId, combatantId: cb.id, name: cb.name, ability: ability, dc: dc,
+          cover: cb.cover,
           str: cb.str, dex: cb.dex, con: cb.con, int: cb.int, wis: cb.wis, cha: cb.cha,
           conditionList: normalizeConditionList(cb)
         });
