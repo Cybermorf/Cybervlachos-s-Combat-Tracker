@@ -3595,6 +3595,14 @@ function remainingWeaponAttacks(cb) {
       return true;
     }
 
+    // Conditions that strip actions (incapacitated, paralyzed, stunned, unconscious,
+    // petrified) — or 0 HP / death — block spending the turn's Action. Reactions
+    // (opportunity attack, legendary action) are handled above and stay allowed.
+    if (typeof canTakeActions === 'function' && !canTakeActions(cb)) {
+      try { toast((cb.name || 'Combatant') + ' cannot take actions right now'); } catch (e) {}
+      return false;
+    }
+
     if (kind === 'cast') {
       if (actUsed >= actMax) {
         toast('No actions left — cannot cast');
@@ -4715,7 +4723,7 @@ function beginCombatantTurn(cb, ch) {
     const actMax = Number(cb.actionsMax) || 1;
     const actUsed = Number(cb.actionsUsed) || 0;
     const actLeft = Math.max(0, actMax - actUsed);
-    const speed = parseSpeed(cb.speed);
+    const speed = effectiveSpeedFor(cb);
     const moveUsed = Math.max(0, Number(cb.moveUsed) || 0);
     const moveLeft = Math.max(0, speed - moveUsed);
     const phase = cb.turnPhase || 'ready';
@@ -9263,13 +9271,40 @@ function parseAttackLines(ch) {
     try {
       if (typeof applyRollAttackButtonState === 'function') applyRollAttackButtonState(document, cb);
     } catch (e) {}
+    // Condition effects on the attack roll: advantage/disadvantage from conditions,
+    // Bless +1d4, and melee auto-crit against paralyzed/unconscious targets.
+    let tgtForMods = null;
+    try {
+      const cM = getActive();
+      const combatM = cM ? getCombat(cM) : null;
+      const selM = document.getElementById('cr-target');
+      if (selM && selM.selectedOptions && selM.selectedOptions.length && combatM) {
+        const idxM = parseInt(selM.selectedOptions[0].value, 10);
+        tgtForMods = (combatM.combatants && combatM.combatants[idxM]) || null;
+      }
+    } catch (eM) {}
+    const isRangedAtk = isRangedAttackName(atkName);
+    const condMods = tgtForMods ? getAttackModifiers(cb, tgtForMods, { ranged: isRangedAtk }) : null;
+    const manualAdv = adv === 'adv';
+    const manualDis = adv === 'dis';
+    const condAdv = !!(condMods && condMods.adv);
+    const condDis = !!(condMods && condMods.dis);
+    // 5e: advantage and disadvantage cancel — both present means a normal roll
+    const finalAdv = (manualAdv || condAdv) && !(manualDis || condDis);
+    const finalDis = (manualDis || condDis) && !(manualAdv || condAdv);
+    const attackMode = finalAdv ? 'adv' : (finalDis ? 'dis' : 'normal');
+    const blessD = blessDieRoll(cb);
+    const forceCritFinal = forceCrit || (!isRangedAtk && !!tgtForMods && (combatantHasCondition(tgtForMods, 'paralyzed') || combatantHasCondition(tgtForMods, 'unconscious')));
+    const condNote = (condMods && condMods.notes && condMods.notes.length)
+      ? (' (' + condMods.notes.join('; ') + (blessD ? '; bless +' + blessD : '') + ')')
+      : (blessD ? (' (bless +' + blessD + ')') : '');
     const res = rollCombatAttack({
-      adv: adv,
+      adv: attackMode,
       toHit: toHit,
-      hitBonus: hitBonus,
+      hitBonus: hitBonus + blessD,
       damage: '0',
       dmgBonus: 0,
-      forceCrit: forceCrit,
+      forceCrit: forceCritFinal,
       attackOnly: true
     });
     let acVal = parseInt((document.getElementById('cr-ac') || {}).value, 10);
@@ -9304,7 +9339,7 @@ function parseAttackLines(ch) {
     const dmgBonusEl = document.getElementById('cr-dmg-bonus');
     const rollHtml = '<div><strong>' + (atkName || 'Attack') + '</strong> · ' + (res.note || '') + '</div>'
       + '<div>To hit: <strong>' + res.formula + '</strong>'
-      + (res.isCrit ? ' · CRIT' : '') + (res.isFumble ? ' · FUMBLE' : '') + hitLine + '</div>'
+      + (res.isCrit ? ' · CRIT' : '') + (res.isFumble ? ' · FUMBLE' : '') + hitLine + condNote + '</div>'
       + '<div class="muted">' + (hits ? 'Damage Roll is ready.' : 'Miss — Damage Roll locked.') + '</div>';
     try { window.__pendingDiceFaces = (res.faces && res.faces.length) ? res.faces : [{ sides: 20, value: res.used }]; } catch (e) {}
     try { if (typeof publishCombatRollResult === 'function') publishCombatRollResult(rollHtml, cb); } catch (e) {}
@@ -9487,7 +9522,10 @@ function parseAttackLines(ch) {
     const bonus = parseInt((document.getElementById('cr-dmg-bonus') || {}).value, 10) || last.dmgBonus || 0;
     let faces = (dmg.faces || []).slice();
     if (last.isCrit) {
-      const dmg2 = rollDieExpr(expr);
+      // Critical doubles the dice only — strip any flat bonus typed into the
+      // expression so it isn't counted twice (the bonus field is added once below).
+      const diceOnly = String(expr).replace(/\s+/g, '').replace(/[+-]\d+$/, '');
+      const dmg2 = rollDieExpr(diceOnly || expr);
       faces = faces.concat(dmg2.faces || []);
       dmg = { total: dmg.total + dmg2.total, detail: dmg.detail + ' + crit ' + dmg2.detail, faces: faces, expr: dmg.expr };
     }
@@ -10008,12 +10046,12 @@ function parseAttackLines(ch) {
     petrified: { label: 'Petrified', noActions: true, speedMult: 0, resistAll: true, breaksConcentration: true },
     poisoned: { label: 'Poisoned', attackDis: true },
     prone: { label: 'Prone', attackDis: true, attackedAdvMelee: true, attackedDisRanged: true, notes: 'Crawl or stand (half move)' },
-    restrained: { label: 'Restrained', speedMult: 0, attackDis: true, attackedAdv: true },
+    restrained: { label: 'Restrained', speedMult: 0, attackDis: true, attackedAdv: true, saveDisStrDex: true },
     stunned: { label: 'Stunned', noActions: true, autoFailStrDex: true, attackedAdv: true, breaksConcentration: true },
     unconscious: { label: 'Unconscious', noActions: true, speedMult: 0, autoFailStrDex: true, attackedAdv: true, critMelee: true, prone: true, breaksConcentration: true },
     exhausted: { label: 'Exhaustion', notes: 'Track level separately' },
-    blessed: { label: 'Blessed', attackBonus: 4, notes: '+1d4 attacks/saves (approx +2)' },
-    hasted: { label: 'Hasted', extraAttack: true, notes: 'Extra action (Attack/Dash/Disengage/Hide)' },
+    blessed: { label: 'Blessed', notes: '+1d4 to attack rolls and saves (rolled per roll)' },
+    hasted: { label: 'Hasted', extraAttack: true, notes: 'Extra action (Attack/Dash/Disengage/Hide) — granted via actionsMaxForCombatant' },
     raging: { label: 'Raging', notes: 'Rage damage & resistance as per class' },
     dodging: { label: 'Dodging', attackedDis: true },
     hiding: { label: 'Hidden', attackedDis: true },
@@ -10069,7 +10107,6 @@ function parseAttackLines(ch) {
       dis = true; notes.push('attacker condition → dis');
     }
     if (combatantHasCondition(attacker, 'invisible')) { adv = true; notes.push('invisible'); }
-    if (combatantHasCondition(attacker, 'blessed')) notes.push('bless');
     if (combatantHasCondition(target, 'dodging') || combatantHasCondition(target, 'hiding')) { dis = true; notes.push('target dodge/hide'); }
     if (combatantHasCondition(target, 'blinded') || combatantHasCondition(target, 'paralyzed') || combatantHasCondition(target, 'restrained') || combatantHasCondition(target, 'stunned') || combatantHasCondition(target, 'unconscious')) {
       adv = true; notes.push('target helpless');
@@ -10087,6 +10124,27 @@ function parseAttackLines(ch) {
   /** Cover bonus for a combatant: 0 none, 2 half cover, 5 three-quarters cover. */
   function coverBonusFor(cb) {
     return Math.max(0, Math.min(5, Number(cb && cb.cover) || 0));
+  }
+
+  /** Effective speed after conditions: grappled/restrained/paralyzed/petrified/
+   *  stunned/unconscious -> 0; blinded -> half base; otherwise the parsed speed. */
+  function effectiveSpeedFor(cb) {
+    const base = (typeof parseSpeed === 'function' ? parseSpeed(cb && cb.speed) : (Number(cb && cb.speed) || 30)) || 0;
+    if (combatantHasCondition(cb, 'grappled') || combatantHasCondition(cb, 'restrained') ||
+        combatantHasCondition(cb, 'paralyzed') || combatantHasCondition(cb, 'petrified') ||
+        combatantHasCondition(cb, 'stunned') || combatantHasCondition(cb, 'unconscious')) return 0;
+    if (combatantHasCondition(cb, 'blinded')) return Math.floor(base / 2);
+    return base;
+  }
+
+  /** Bless: +1d4 to attacks and saves — rolled per roll, 0 when not blessed. */
+  function blessDieRoll(cb) {
+    return combatantHasCondition(cb, 'blessed') ? (1 + Math.floor(Math.random() * 4)) : 0;
+  }
+
+  /** Heuristic: ranged weapon attack (for the prone-target advantage/disadvantage rule). */
+  function isRangedAttackName(name) {
+    return /bow|crossbow|blowgun|sling|firearm|musket|pistol|revolver|thrown|javelin|dart/i.test(String(name || ''));
   }
 
   /** True when the loaded map is flagged difficult terrain (movement costs double). */
@@ -12010,13 +12068,35 @@ function parseAttackLines(ch) {
         || 'normal';
       const toHitLive = parseInt((document.getElementById('cr-tohit') || toHitEl || {}).value, 10) || 0;
       const hitBonusLive = parseInt((document.getElementById('cr-hit-bonus') || {}).value, 10) || 0;
+      // Condition effects on the attack roll: advantage/disadvantage from conditions,
+      // Bless +1d4, and melee auto-crit against paralyzed/unconscious targets.
+      let tgtForMods = null;
+      try {
+        const packsM = typeof getSelectedTargets === 'function' ? getSelectedTargets() : [];
+        if (packsM && packsM[0] && packsM[0].target) tgtForMods = packsM[0].target;
+      } catch (eM) {}
+      const isRangedAtk = isRangedAttackName(atkName);
+      const condMods = tgtForMods ? getAttackModifiers(cb, tgtForMods, { ranged: isRangedAtk }) : null;
+      const manualAdv = advNow === 'adv';
+      const manualDis = advNow === 'dis';
+      const condAdv = !!(condMods && condMods.adv);
+      const condDis = !!(condMods && condMods.dis);
+      // 5e: advantage and disadvantage cancel — both present means a normal roll
+      const finalAdv = (manualAdv || condAdv) && !(manualDis || condDis);
+      const finalDis = (manualDis || condDis) && !(manualAdv || condAdv);
+      const attackMode = finalAdv ? 'adv' : (finalDis ? 'dis' : 'normal');
+      const blessD = blessDieRoll(cb);
+      const forceCritFinal = forceCrit || (!isRangedAtk && !!tgtForMods && (combatantHasCondition(tgtForMods, 'paralyzed') || combatantHasCondition(tgtForMods, 'unconscious')));
+      const condNote = (condMods && condMods.notes && condMods.notes.length)
+        ? (' (' + condMods.notes.join('; ') + (blessD ? '; bless +' + blessD : '') + ')')
+        : (blessD ? (' (bless +' + blessD + ')') : '');
       const res = rollCombatAttack({
-        adv: advNow,
+        adv: attackMode,
         toHit: toHitLive,
-        hitBonus: hitBonusLive,
+        hitBonus: hitBonusLive + blessD,
         damage: '0',
         dmgBonus: 0,
-        forceCrit,
+        forceCrit: forceCritFinal,
         attackOnly: true
       });
       // Prefer selected target AC if present
@@ -12048,7 +12128,7 @@ function parseAttackLines(ch) {
         hits = false;
       }
       const rollHtml = `<div><strong>${escapeHtml(atkName)}</strong> · ${escapeHtml(res.note)}</div>
-          <div>To hit: <strong>${res.formula}</strong>${res.isCrit ? ' · CRIT' : ''}${res.isFumble ? ' · FUMBLE' : ''}${hitLine}</div>
+          <div>To hit: <strong>${res.formula}</strong>${res.isCrit ? ' · CRIT' : ''}${res.isFumble ? ' · FUMBLE' : ''}${hitLine}${condNote}</div>
           <div class="muted">${hits ? 'Damage Roll is ready.' : 'Miss — Damage Roll locked.'}</div>`;
       // Adv/dis: animate both d20s; normal: single d20
       try {
@@ -12070,9 +12150,9 @@ function parseAttackLines(ch) {
         dmgBonus: parseInt(panel.querySelector('#cr-dmg-bonus')?.value, 10) || 0
       };
       setDamageRollEnabled(panel, hits, hits ? '' : 'Attack missed AC');
-      appendLog(`${atkName}: ${res.formula}` + (isNaN(acVal) ? '' : ((hits ? ' HIT' : ' MISS') + ' vs AC ' + acVal)));
+      appendLog(`${atkName}: ${res.formula}` + (isNaN(acVal) ? '' : ((hits ? ' HIT' : ' MISS') + ' vs AC ' + acVal)) + condNote);
       try {
-        appendSharedCombatLog((cb.name || 'Attacker') + ' · ' + atkName + ': ' + res.formula + (isNaN(acVal) ? '' : ((hits ? ' HIT' : ' MISS') + ' vs AC ' + acVal)), { names: [cb.name], ids: [cb.id] });
+        appendSharedCombatLog((cb.name || 'Attacker') + ' · ' + atkName + ': ' + res.formula + (isNaN(acVal) ? '' : ((hits ? ' HIT' : ' MISS') + ' vs AC ' + acVal)) + condNote, { names: [cb.name], ids: [cb.id] });
       } catch (e) {}
       try {
         if (typeof isPlayerRole === 'function' && isPlayerRole()) {
@@ -12149,7 +12229,10 @@ function parseAttackLines(ch) {
       const bonus = parseInt(panel.querySelector('#cr-dmg-bonus')?.value, 10) || last.dmgBonus || 0;
       let faces = (dmg.faces || []).slice();
       if (last.isCrit) {
-        const dmg2 = rollDieExpr(expr);
+        // Critical doubles the dice only — strip any flat bonus typed into the
+        // expression so it isn't counted twice (the field bonus is added once below).
+        const diceOnly = String(expr).replace(/\s+/g, '').replace(/[+-]\d+$/, '');
+        const dmg2 = rollDieExpr(diceOnly || expr);
         faces = faces.concat(dmg2.faces || []);
         dmg = { total: dmg.total + dmg2.total, detail: dmg.detail + ' + crit ' + dmg2.detail, faces: faces, expr: dmg.expr };
       }
@@ -12819,17 +12902,20 @@ function parseAttackLines(ch) {
       refreshCombatDetail();
     });
     panel.querySelector('#cd-move-inc')?.addEventListener('click', () => {
+      const effSp = effectiveSpeedFor(cb);
+      if (effSp <= 0) { try { toast((cb.name || 'Combatant') + ' has no speed to spend'); } catch (e) {} return; }
       const sp = typeof parseSpeed === 'function' ? parseSpeed(cb.speed) : 30;
       const step = difficultTerrainOn() ? 10 : 5; // difficult terrain costs double
       cb.speed = sp;
-      cb.moveUsed = Math.min(sp, (Number(cb.moveUsed) || 0) + step);
+      cb.moveUsed = Math.min(effSp, (Number(cb.moveUsed) || 0) + step);
       try { save(); } catch (e) {}
       refreshCombatDetail();
     });
     panel.querySelector('#cd-move-all')?.addEventListener('click', () => {
       const sp = typeof parseSpeed === 'function' ? parseSpeed(cb.speed) : 30;
+      const effSp = effectiveSpeedFor(cb);
       cb.speed = sp;
-      cb.moveUsed = sp;
+      cb.moveUsed = Math.max(Number(cb.moveUsed) || 0, effSp);
       try { save(); } catch (e) {}
       refreshCombatDetail();
     });
@@ -12906,11 +12992,13 @@ function parseAttackLines(ch) {
         if (act === 'disengage') { cb.disengage = true; }
         if (act === 'dash') {
           const sp = typeof parseSpeed === 'function' ? parseSpeed(cb.speed) : 30;
+          const effSp = effectiveSpeedFor(cb);
           cb.speed = sp;
-          // Dash: track bonus movement available this turn
-          cb.dashSpeed = sp;
+          // Dash: track bonus movement available this turn (effective speed, so
+          // grappled/restrained grant none and blinded grants half)
+          cb.dashSpeed = effSp;
           cb.moveUsed = Math.max(0, (Number(cb.moveUsed) || 0)); // leave used as-is; left increases via dashSpeed in display optional
-          toast('Dash — +' + sp + ' ft movement this turn');
+          toast('Dash — +' + effSp + ' ft movement this turn');
         }
         if (act === 'disengage') {
           cb.conditions = mergeCondition(cb.conditions, 'Disengaging');
@@ -14846,7 +14934,8 @@ function parseAttackLines(ch) {
         if (!cb) { toast('No combatant is active'); return; }
         if (cb.dead || (Number(cb.hp) || 0) <= 0) { toast((cb.name || 'Combatant') + ' is down'); return; }
         const sp = typeof parseSpeed === 'function' ? parseSpeed(cb.speed) : 30;
-        cb.moveUsed = Math.max(Number(cb.moveUsed) || 0, sp);
+        const effSp = effectiveSpeedFor(cb);
+        cb.moveUsed = Math.max(Number(cb.moveUsed) || 0, effSp);
         cb.bonusUsed = true;
         cb.actionUsed = true;
         const actMax = Number(cb.actionsMax) || 1;
@@ -19040,11 +19129,22 @@ function escapeHtml(str) {
   }
 
   function autoNpcHalfSave(cb, ability, dc) {
-    const mod = typeof combatantSaveMod === 'function' ? combatantSaveMod(cb, ability) : 0;
-    const d20 = 1 + Math.floor(Math.random() * 20);
-    const total = d20 + mod;
+    const ab = String(ability || 'dex').toLowerCase();
+    // Paralyzed / stunned / unconscious auto-fail Strength & Dexterity saves — no roll
+    if ((ab === 'str' || ab === 'dex') && (combatantHasCondition(cb, 'paralyzed') || combatantHasCondition(cb, 'stunned') || combatantHasCondition(cb, 'unconscious'))) {
+      const note = (cb.name || 'NPC') + ' ' + ab.toUpperCase() + ' save — auto-fail (' + (combatantHasCondition(cb, 'paralyzed') ? 'paralyzed' : combatantHasCondition(cb, 'stunned') ? 'stunned' : 'unconscious') + ')';
+      try { appendSharedCombatLog(note); } catch (e) {}
+      try { toast(note); } catch (e) {}
+      return false;
+    }
+    let mod = typeof combatantSaveMod === 'function' ? combatantSaveMod(cb, ability) : 0;
+    const blessD = blessDieRoll(cb);
+    mod += blessD;
+    const disSave = (ab === 'str' || ab === 'dex') && combatantHasCondition(cb, 'restrained');
+    const r = rollD20WithAdv(false, disSave);
+    const total = r.used + mod;
     const ok = total >= dc;
-    const note = (cb.name || 'NPC') + ' ' + String(ability || 'DEX').toUpperCase() + ' save ' + d20 + (mod >= 0 ? '+' : '') + mod + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success (half)' : ' — fail (full)');
+    const note = (cb.name || 'NPC') + ' ' + ab.toUpperCase() + ' save ' + r.used + (mod >= 0 ? '+' : '') + mod + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success (half)' : ' — fail (full)') + (blessD ? ' (bless +' + blessD + ')' : '') + (disSave ? ' (restrained: disadvantage)' : '');
     try { appendSharedCombatLog(note); } catch (e) {}
     try { toast(note); } catch (e) {}
     return ok;
@@ -19071,7 +19171,7 @@ function escapeHtml(str) {
         if (d.type === 'request' && typeof isPlayerRole === 'function' && isPlayerRole()) {
           const mine = typeof getClaimedId === 'function' ? getClaimedId() : '';
           if (mine && d.combatantId && String(mine) !== String(d.combatantId)) return;
-          showHalfSavePopup({ id: d.combatantId, name: d.name, str: d.str, dex: d.dex, con: d.con, int: d.int, wis: d.wis, cha: d.cha }, d.ability, d.dc, d.id, function(){});
+          showHalfSavePopup({ id: d.combatantId, name: d.name, str: d.str, dex: d.dex, con: d.con, int: d.int, wis: d.wis, cha: d.cha, conditionList: d.conditionList || [] }, d.ability, d.dc, d.id, function(){});
         }
       };
     } catch (e) {}
@@ -19104,16 +19204,21 @@ function escapeHtml(str) {
         ticks++;
         if (ticks > 8) {
           clearInterval(spin);
-          const d20 = 1 + Math.floor(Math.random() * 20);
-          const total = d20 + mod;
+          const abS = String(ability || 'dex').toLowerCase();
+          const disSave = (abS === 'str' || abS === 'dex') && combatantHasCondition(cb, 'restrained');
+          const r = rollD20WithAdv(false, disSave);
+          const d20 = r.used;
+          const blessD = blessDieRoll(cb);
+          const modTotal = mod + blessD;
+          const total = d20 + modTotal;
           const ok = total >= dc;
           dieBtn.textContent = String(d20);
           const box = overlay.querySelector('.con-check-result');
           if (box) {
             box.hidden = false;
-            box.textContent = d20 + (mod >= 0 ? '+' : '') + mod + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success, half damage' : ' — fail, full damage');
+            box.textContent = d20 + (modTotal >= 0 ? '+' : '') + modTotal + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success, half damage' : ' — fail, full damage') + (blessD ? ' (bless +' + blessD + ')' : '') + (disSave ? ' (restrained: disadvantage)' : '');
           }
-          const text = (cb.name || 'PC') + ' ' + String(ability || 'DEX').toUpperCase() + ' save ' + d20 + (mod >= 0 ? '+' : '') + mod + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success (half)' : ' — fail (full)');
+          const text = (cb.name || 'PC') + ' ' + String(ability || 'DEX').toUpperCase() + ' save ' + d20 + (modTotal >= 0 ? '+' : '') + modTotal + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success (half)' : ' — fail (full)') + (blessD ? ' (bless +' + blessD + ')' : '') + (disSave ? ' (restrained: disadvantage)' : '');
           try { appendSharedCombatLog(text); } catch (e) {}
           try {
             const bc = halfSaveChannel();
@@ -19131,6 +19236,16 @@ function escapeHtml(str) {
     function next() {
       if (!list.length) return;
       const cb = list.shift();
+      // Paralyzed / stunned / unconscious auto-fail Str/Dex saves — no roll, no popup
+      const abQ = String(ability || 'dex').toLowerCase();
+      if ((abQ === 'str' || abQ === 'dex') && (combatantHasCondition(cb, 'paralyzed') || combatantHasCondition(cb, 'stunned') || combatantHasCondition(cb, 'unconscious'))) {
+        const note = (cb.name || 'Player') + ' ' + abQ.toUpperCase() + ' save — auto-fail';
+        try { appendSharedCombatLog(note); } catch (e) {}
+        try { toast(note); } catch (e) {}
+        if (typeof onEach === 'function') onEach(cb, false);
+        next();
+        return;
+      }
       const saveId = 'hs' + Date.now() + Math.floor(Math.random() * 999);
       window.__halfSaveWait = window.__halfSaveWait || {};
       window.__halfSaveDone = window.__halfSaveDone || {};
@@ -19142,7 +19257,8 @@ function escapeHtml(str) {
         const bc = halfSaveChannel();
         if (bc) bc.postMessage({
           type: 'request', id: saveId, combatantId: cb.id, name: cb.name, ability: ability, dc: dc,
-          str: cb.str, dex: cb.dex, con: cb.con, int: cb.int, wis: cb.wis, cha: cb.cha
+          str: cb.str, dex: cb.dex, con: cb.con, int: cb.int, wis: cb.wis, cha: cb.cha,
+          conditionList: normalizeConditionList(cb)
         });
       } catch (e) {}
       showHalfSavePopup(cb, ability, dc, saveId, function(success) {
