@@ -12282,6 +12282,7 @@ const FEATURE_SECTION = {
           bodyHtml: `<div class="field"><label>Initiative</label><input type="number" id="m-init" value="${cb.init}" /></div>`,
           onConfirm: () => {
             cb.init = parseInt($('#m-init').value, 10) || 0;
+            sortCombatantsKeepTurn(getCombat(c));
             save();
             return true;
           }
@@ -12293,8 +12294,16 @@ const FEATURE_SECTION = {
       btn.addEventListener('click', () => {
         const idx = parseInt(btn.dataset.idx, 10);
         const combat = getCombat(c);
+        const activeId = combat.combatants[combat.turnIndex]?.id;
         combat.combatants.splice(idx, 1);
-        if (combat.turnIndex >= combat.combatants.length) combat.turnIndex = Math.max(0, combat.combatants.length - 1);
+        // Remap the turn pointer by identity so removing anyone above the
+        // active combatant doesn't silently shift the turn to someone else.
+        if (activeId != null) {
+          const newIdx = combat.combatants.findIndex(x => x.id === activeId);
+          combat.turnIndex = newIdx >= 0 ? newIdx : Math.max(0, Math.min(combat.turnIndex, combat.combatants.length - 1));
+        } else if (combat.turnIndex >= combat.combatants.length) {
+          combat.turnIndex = Math.max(0, combat.combatants.length - 1);
+        }
         save();
         renderCombat();
       });
@@ -12353,11 +12362,30 @@ const FEATURE_SECTION = {
     renderCombat();
   }
 
+  // Keep the combatant list in descending initiative order while preserving
+  // whose turn it currently is. Array.prototype.sort is stable, so equal
+  // initiative keeps insertion order.
+  function sortCombatantsKeepTurn(combat) {
+    const arr = combat.combatants || [];
+    const activeId = arr[combat.turnIndex]?.id;
+    arr.sort((a, b) => (b.init || 0) - (a.init || 0));
+    if (activeId != null) {
+      const idx = arr.findIndex(x => x.id === activeId);
+      combat.turnIndex = idx >= 0 ? idx : Math.min(Math.max(combat.turnIndex || 0, 0), Math.max(arr.length - 1, 0));
+    } else {
+      combat.turnIndex = 0;
+    }
+  }
+
   function combatNextTurn() {
     const c = getActive();
     if (!c) return;
     const combat = getCombat(c);
     if (combat.combatants.length === 0) return;
+    // Repair legacy saves: combatants may sit in insertion order (unsorted
+    // adds / initiative edits), which made Next Turn follow list order
+    // instead of initiative. Re-sort first, remapping the active combatant.
+    sortCombatantsKeepTurn(combat);
     // Reset reaction used for the combatant whose turn is ending
     const prev = combat.combatants[combat.turnIndex];
     if (prev) {
@@ -12415,14 +12443,7 @@ const FEATURE_SECTION = {
     const c = getActive();
     if (!c) return;
     const combat = getCombat(c);
-    const activeId = combat.combatants[combat.turnIndex]?.id;
-    combat.combatants.sort((a, b) => (b.init || 0) - (a.init || 0));
-    if (activeId) {
-      const newIdx = combat.combatants.findIndex(x => x.id === activeId);
-      combat.turnIndex = newIdx >= 0 ? newIdx : 0;
-    } else {
-      combat.turnIndex = 0;
-    }
+    sortCombatantsKeepTurn(combat);
     save();
     renderCombat();
     toast('Sorted by initiative');
@@ -12471,6 +12492,7 @@ const FEATURE_SECTION = {
           const ch = items[parseInt(cb.value, 10)];
           if (ch) combat.combatants.push(combatantFromChar(ch, side));
         });
+        sortCombatantsKeepTurn(combat);
         c.updatedAt = new Date().toISOString();
         save();
         return true;
@@ -12523,6 +12545,7 @@ const FEATURE_SECTION = {
           side: $('#m-side').value || 'enemy',
           notes: ($('#m-notes')?.value || '').trim()
         });
+        sortCombatantsKeepTurn(combat);
         save();
         return true;
       }
@@ -12606,6 +12629,7 @@ const FEATURE_SECTION = {
           const b = sorted[parseInt(cb.value, 10)];
           if (b) combat.combatants.push(combatantFromBestiary(b));
         });
+        sortCombatantsKeepTurn(combat);
         save();
         return true;
       }
@@ -12667,6 +12691,7 @@ const FEATURE_SECTION = {
       onConfirm: () => {
         const combat = getCombat(c);
         picks.forEach(b => combat.combatants.push(combatantFromBestiary(b)));
+        sortCombatantsKeepTurn(combat);
         save();
         return true;
       }
@@ -12682,8 +12707,8 @@ const FEATURE_SECTION = {
       try { combatNextTurn(); } catch (e) { console.error(e); toast('Next turn failed: ' + (e && e.message ? e.message : e)); }
     };
     $('#combat-next-btn')?.addEventListener('click', nextTurnHandler);
-    // Toolbar label is "End Turn / Next"
-    document.getElementById('combat-end-round-btn')?.addEventListener('click', nextTurnHandler);
+    // NOTE: #combat-end-round-btn is wired further down (it toasts the new
+    // turn) — do not double-bind it here or combatNextTurn fires twice per click.
     // One click spends movement, action, and bonus action, then ends the turn
     document.getElementById('combat-spend-all-btn')?.addEventListener('click', () => {
       try {
@@ -12782,6 +12807,7 @@ const FEATURE_SECTION = {
         pushList(c.party, 'party');
         pushList(c.villains, 'enemy');
         if (!added) { toast('No new combatants to add'); return; }
+        sortCombatantsKeepTurn(combat);
         if (combat.selectedIndex == null || combat.selectedIndex < 0) combat.selectedIndex = 0;
         c.updatedAt = new Date().toISOString();
         save();
@@ -12840,6 +12866,7 @@ const FEATURE_SECTION = {
         combat.combatants = JSON.parse(JSON.stringify(p.combatants || []));
         combat.turnIndex = 0;
         combat.round = 1;
+        sortCombatantsKeepTurn(combat); // legacy presets may be unsorted
         save();
         return true;
       }
@@ -12876,7 +12903,9 @@ const FEATURE_SECTION = {
     const v = generateVillain({});
     const c = getActive();
     if (!c) { c = ensureCombatWorkspace() || getActive(); if (!c) { toast('Workspace unavailable'); return; } }
-    getCombat(c).combatants.push(villainToCombatant(v));
+    const vc = getCombat(c);
+    vc.combatants.push(villainToCombatant(v));
+    sortCombatantsKeepTurn(vc);
     save();
     renderCombat();
     toast(v.name + ' enters the fray');
@@ -15087,6 +15116,8 @@ function escapeHtml(str) {
               if (remote.deathSaves) local.deathSaves = remote.deathSaves;
             }
           });
+          // Remote init edits can desync order — re-sort, keep the DM's turn.
+          sortCombatantsKeepTurn(combat);
         }
       }
       if (msg.map) {
