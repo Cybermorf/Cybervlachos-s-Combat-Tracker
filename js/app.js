@@ -1253,22 +1253,36 @@
         'surprised target advantage ' + surAdv + ' (want true) · clean target advantage ' + cleanAdv + ' (want false)');
 
       // 10) Feat mechanical resolution — Alert init/surprise (2014), Mobile speed,
-      // Feral Instinct initiative advantage. The 2024 feats (Archery, Alert 2024,
-      // Boon of Truesight) join these assertions once srd-5.2.1-feats-data.js lands.
+      // Feral Instinct initiative advantage, plus the 2024 feats (Archery +2 ranged,
+      // Alert 2024 +PB init with no surprise line, Boon of Truesight) resolved
+      // through the merged SRD 5.2.1 library.
       var featAlert = mkSandbox('REG Alert', 'party', { feats: ['Alert'] });
       var featMob = mkSandbox('REG Mobile', 'party', { feats: ['Mobile'], speed: 30 });
       var featBarb = mkSandbox('REG Barb5', 'party', { class: 'Barbarian', level: 5 });
       var featBarb4 = mkSandbox('REG Barb4', 'party', { class: 'Barbarian', level: 4 });
+      var featAlert24 = mkSandbox('REG Alert24', 'party', { feats: ['alert-2024'], level: 17 });
+      var featArch = mkSandbox('REG Archery', 'party', { feats: ['archery'] });
+      var featTru = mkSandbox('REG Truesight', 'party', { feats: ['boon-of-truesight'] });
       var alertInit = featInitiativeBonusFor(featAlert);
       var alertNoSur = featNoSurpriseFor(featAlert);
       var mobSpeed = effectiveSpeedFor(featMob);
       var barbAdv = featInitiativeAdvFor(featBarb);
       var barb4Adv = featInitiativeAdvFor(featBarb4);
+      var alert24Init = featInitiativeBonusFor(featAlert24);
+      var alert24NoSur = featNoSurpriseFor(featAlert24);
+      var archRanged = featAttackBonusFor(featArch, { ranged: true });
+      var archMelee = featAttackBonusFor(featArch, { ranged: false });
+      var truSees = seesInvisible(featTru);
       add('Feat mechanics',
         alertInit === 5 && alertNoSur === true && mobSpeed === 40 &&
-        barbAdv === true && barb4Adv === false,
+        barbAdv === true && barb4Adv === false &&
+        alert24Init === 6 && alert24NoSur === false &&
+        archRanged === 2 && archMelee === 0 && truSees === true,
         'Alert 2014 init +' + alertInit + ' (want 5) · Alert no-surprise ' + alertNoSur + ' (want true) · ' +
-        'Mobile speed ' + mobSpeed + ' (want 40) · Feral Instinct barb5 ' + barbAdv + ' / barb4 ' + barb4Adv + ' (want true/false)');
+        'Mobile speed ' + mobSpeed + ' (want 40) · Feral Instinct barb5 ' + barbAdv + ' / barb4 ' + barb4Adv + ' (want true/false) · ' +
+        'Alert 2024 init +' + alert24Init + ' (want 6) · Alert 2024 no-surprise ' + alert24NoSur + ' (want false) · ' +
+        'Archery ranged +' + archRanged + ' / melee +' + archMelee + ' (want 2/0) · ' +
+        'Truesight sees invisible ' + truSees + ' (want true)');
 
       // Clean up the sessionStorage keys this run created
       try {
