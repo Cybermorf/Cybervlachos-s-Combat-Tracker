@@ -1091,6 +1091,8 @@
         hpMax: opts.hpMax != null ? opts.hpMax : (opts.hp || 100),
         ac: opts.ac || 16,
         cover: opts.cover || 0,
+        exhLevel: opts.exhLevel || 0,
+        surprised: !!opts.surprised,
         conditions: opts.conditions || '',
         legendary: !!opts.legendary,
         legendaryResist: opts.legendaryResist != null ? opts.legendaryResist : null,
@@ -1226,6 +1228,26 @@
       add('Cover on Dex saves', covHalfDex === 2 && covQtrDex === 5 && covHalfStr === 0 && covNoneDex === 0,
         'half cover Dex +' + covHalfDex + ' / three-quarters Dex +' + covQtrDex +
         ' (want +2/+5) · cover on Str save +' + covHalfStr + ' (want 0) · no cover Dex +' + covNoneDex + ' (want 0)');
+
+      // 9) Exhaustion ladder + surprise — speed/attack penalties, advantage vs a surprised target
+      var exh2 = mkSandbox('REG Exh2', 'party', { exhLevel: 2, speed: 30 });
+      var exh5 = mkSandbox('REG Exh5', 'party', { exhLevel: 5, speed: 30 });
+      var exh3 = mkSandbox('REG Exh3', 'party', { exhLevel: 3 });
+      var exh3t = mkSandbox('REG Exh3Target', 'enemy', {});
+      var surT = mkSandbox('REG Surprised', 'enemy', { surprised: true });
+      var surA = mkSandbox('REG Attacker', 'party', {});
+      var spd2 = effectiveSpeedFor(exh2);
+      var spd5 = effectiveSpeedFor(exh5);
+      var exhDis = getAttackModifiers(exh3, exh3t, {}).dis;
+      var surAdv = getAttackModifiers(surA, surT, {}).adv;
+      var cleanAdv = getAttackModifiers(mkSandbox('REG Clean', 'party', {}), surT, {}).adv;
+      add('Exhaustion ladder + surprise',
+        exhaustionLevelFor(exh2) === 2 && spd2 === 15 && spd5 === 0 &&
+        exhaustionRollDis(exh3) === true && exhaustionRollDis(exh2) === false &&
+        exhDis === true && surAdv === true && cleanAdv === false,
+        'exh2 speed ' + spd2 + ' (want 15) · exh5 speed ' + spd5 + ' (want 0) · ' +
+        'exh3 attack dis ' + exhDis + ' (want true) · exh2 save dis ' + exhaustionRollDis(exh2) + ' (want false) · ' +
+        'surprised target advantage ' + surAdv + ' (want true) · clean target advantage ' + cleanAdv + ' (want false)');
 
       // Clean up the sessionStorage keys this run created
       try {
@@ -7099,6 +7121,7 @@ const FEATURE_SECTION = {
     const hitBonus = parseInt((document.getElementById('cr-hit-bonus') || {}).value, 10) || 0;
     const adv = readAdvMode();
     const forceCrit = !!(document.getElementById('cr-force-crit') && document.getElementById('cr-force-crit').checked);
+    const gwmOn = gwmSharpshooterOn(null); // Great Weapon Master / Sharpshooter: −5 to hit
     // Budget — session counter is hard gate on player popup
     try { if (typeof restoreTurnEconomy === 'function') restoreTurnEconomy(cb); } catch (e) {}
     try { if (typeof ensureCombatantTurnState === 'function') ensureCombatantTurnState(cb, null); } catch (e) {}
@@ -7158,18 +7181,20 @@ const FEATURE_SECTION = {
     const attackMode = finalAdv ? 'adv' : (finalDis ? 'dis' : 'normal');
     const blessD = blessDieRoll(cb);
     const forceCritFinal = forceCrit || (!isRangedAtk && !!tgtForMods && (combatantHasCondition(tgtForMods, 'paralyzed') || combatantHasCondition(tgtForMods, 'unconscious')));
-    const condNote = (condMods && condMods.notes && condMods.notes.length)
+    const condNote = ((condMods && condMods.notes && condMods.notes.length)
       ? (' (' + condMods.notes.join('; ') + (blessD ? '; bless +' + blessD : '') + ')')
-      : (blessD ? (' (bless +' + blessD + ')') : '');
+      : (blessD ? (' (bless +' + blessD + ')') : '')) + (gwmOn ? ' (GWM/SS −5 to hit, +10 damage)' : '');
     const res = rollCombatAttack({
       adv: attackMode,
       toHit: toHit,
-      hitBonus: hitBonus + blessD,
+      hitBonus: hitBonus + blessD - (gwmOn ? 5 : 0),
       damage: '0',
       dmgBonus: 0,
       forceCrit: forceCritFinal,
       attackOnly: true
     });
+    // Making an attack reveals your position — the hiding condition ends
+    if (combatantHasCondition(cb, 'hiding')) { try { removeCondition(cb, 'hiding'); } catch (e) {} }
     let acVal = parseInt((document.getElementById('cr-ac') || {}).value, 10);
     let tgtCover = 0;
     try {
@@ -7394,9 +7419,11 @@ const FEATURE_SECTION = {
     }
     const exprHasBonus = /[+-]\d+$/.test(String(expr).replace(/\s+/g, ''));
     let total = exprHasBonus ? dmg.total : (dmg.total + bonus);
+    const gwmDmg = gwmSharpshooterOn(null); // Great Weapon Master / Sharpshooter: +10 damage
+    if (gwmDmg) total += 10;
     const halfBox = !!(document.getElementById('cr-half') && document.getElementById('cr-half').checked);
     const rollHtml = '<div><strong>' + (last.name || 'Attack') + '</strong> · Damage Roll' + (last.isCrit ? ' (CRIT)' : '') + ' · ' + (dmg.expr || expr) + '</div>'
-      + '<div>Damage: <strong>' + total + '</strong> <span class="muted">(' + dmg.detail + ')</span></div>';
+      + '<div>Damage: <strong>' + total + '</strong> <span class="muted">(' + dmg.detail + ')' + (gwmDmg ? ' + 10 GWM/SS' : '') + '</span></div>';
     try { window.__pendingDiceFaces = faces.length ? faces : null; } catch (e) {}
     try { if (typeof publishCombatRollResult === 'function') publishCombatRollResult(rollHtml, cb); } catch (e) {}
     window.__lastCombatRoll = Object.assign({}, last, { damage: total, heal: 0, hit: true, canDamage: true, applied: false });
@@ -7893,7 +7920,7 @@ const FEATURE_SECTION = {
     restrained: { label: 'Restrained', speedMult: 0, attackDis: true, attackedAdv: true, saveDisStrDex: true },
     stunned: { label: 'Stunned', noActions: true, autoFailStrDex: true, attackedAdv: true, breaksConcentration: true },
     unconscious: { label: 'Unconscious', noActions: true, speedMult: 0, autoFailStrDex: true, attackedAdv: true, critMelee: true, prone: true, breaksConcentration: true },
-    exhausted: { label: 'Exhaustion', notes: 'Track level separately' },
+    exhausted: { label: 'Exhaustion', notes: 'Set the level (0–6) with the Exhaustion selector on the combatant; attack/save/speed/HP-max penalties apply automatically' },
     blessed: { label: 'Blessed', notes: '+1d4 to attack rolls and saves (rolled per roll)' },
     hasted: { label: 'Hasted', extraAttack: true, notes: 'Extra action (Attack/Dash/Disengage/Hide) — granted via actionsMaxForCombatant' },
     raging: { label: 'Raging', notes: 'Rage damage & resistance as per class' },
@@ -7950,11 +7977,15 @@ const FEATURE_SECTION = {
     if (combatantHasCondition(attacker, 'blinded') || combatantHasCondition(attacker, 'frightened') || combatantHasCondition(attacker, 'poisoned') || combatantHasCondition(attacker, 'prone') || combatantHasCondition(attacker, 'restrained')) {
       dis = true; notes.push('attacker condition → dis');
     }
+    // Exhaustion 3+ → disadvantage on attack rolls (PHB condition table)
+    if (exhaustionRollDis(attacker)) { dis = true; notes.push('exhaustion ' + exhaustionLevelFor(attacker) + ' → dis'); }
     if (combatantHasCondition(attacker, 'invisible')) { adv = true; notes.push('invisible'); }
     if (combatantHasCondition(target, 'dodging') || combatantHasCondition(target, 'hiding')) { dis = true; notes.push('target dodge/hide'); }
     if (combatantHasCondition(target, 'blinded') || combatantHasCondition(target, 'paralyzed') || combatantHasCondition(target, 'restrained') || combatantHasCondition(target, 'stunned') || combatantHasCondition(target, 'unconscious')) {
       adv = true; notes.push('target helpless');
     }
+    // A creature attacking a surprised target rolls with advantage (PHB surprise)
+    if (target && target.surprised) { adv = true; notes.push('target surprised'); }
     if (combatantHasCondition(target, 'prone')) {
       if (opts.ranged) { dis = true; notes.push('prone vs ranged'); }
       else { adv = true; notes.push('prone vs melee'); }
@@ -7977,6 +8008,23 @@ const FEATURE_SECTION = {
     return coverBonusFor(cb);
   }
 
+  /** Exhaustion level 0–6 (cb.exhLevel). PHB ladder: 1 dis on ability checks,
+   * 2 speed halved, 3 dis on attack rolls and saving throws, 4 HP maximum
+   * halved, 5 speed 0, 6 death. The tracker applies the attack/save/speed/
+   * HP-max steps automatically; level 6 marks the creature dead. */
+  function exhaustionLevelFor(cb) {
+    return Math.max(0, Math.min(6, Math.round(Number(cb && cb.exhLevel) || 0)));
+  }
+  /** Exhaustion level 3+ gives disadvantage on attack rolls and saving throws. */
+  function exhaustionRollDis(cb) {
+    return exhaustionLevelFor(cb) >= 3;
+  }
+  /** Great Weapon Master / Sharpshooter option checked in the combat roll panel? */
+  function gwmSharpshooterOn(panel) {
+    const el = (panel && panel.querySelector && panel.querySelector('#cr-gwm')) || document.getElementById('cr-gwm');
+    return !!(el && el.checked);
+  }
+
   /** Effective speed after conditions: grappled/restrained/paralyzed/petrified/
    *  stunned/unconscious -> 0; blinded -> half base; otherwise the parsed speed. */
   function effectiveSpeedFor(cb) {
@@ -7984,8 +8032,13 @@ const FEATURE_SECTION = {
     if (combatantHasCondition(cb, 'grappled') || combatantHasCondition(cb, 'restrained') ||
         combatantHasCondition(cb, 'paralyzed') || combatantHasCondition(cb, 'petrified') ||
         combatantHasCondition(cb, 'stunned') || combatantHasCondition(cb, 'unconscious')) return 0;
-    if (combatantHasCondition(cb, 'blinded')) return Math.floor(base / 2);
-    return base;
+    // Exhaustion ladder: level 2 halves speed, level 5 reduces it to 0
+    const exh = exhaustionLevelFor(cb);
+    if (exh >= 5) return 0;
+    let sp = base;
+    if (exh >= 2) sp = Math.floor(sp / 2);
+    if (combatantHasCondition(cb, 'blinded')) sp = Math.floor(sp / 2);
+    return sp;
   }
 
   /** Bless: +1d4 to attacks and saves — rolled per roll, 0 when not blessed. */
@@ -8074,7 +8127,13 @@ const FEATURE_SECTION = {
     if (target.hp <= 0) {
       target.hp = 0;
       target.deathSaves = target.deathSaves || { successes: 0, failures: 0 };
-      if (opts.massive && (opts.rawDamage || amt) >= (target.hpMax || 1)) {
+      if (opts.nonlethal && !target.dead) {
+        // Nonlethal damage: the creature drops to 1 HP and is unconscious
+        // instead of starting death saves.
+        target.hp = 1;
+        addCondition(target, 'unconscious');
+        if (typeof appendLog === 'function') appendLog(`${target.name} reduced to 0 HP by nonlethal damage — 1 HP, unconscious`);
+      } else if (opts.massive && (opts.rawDamage || amt) >= (target.hpMax || 1)) {
         target.dead = true;
         if (typeof appendLog === 'function') appendLog(`${target.name} dies instantly (massive damage)`);
       } else {
@@ -9544,6 +9603,13 @@ const FEATURE_SECTION = {
               <option value="5">3/4 (+5 AC)</option>
             </select>
           </label>
+          <label class="muted small" title="PHB exhaustion ladder: 1 dis on checks · 2 speed halved · 3 dis on attacks and saves · 4 HP max halved · 5 speed 0 · 6 death">Exhaustion
+            <select id="cd-exh-level">
+              <option value="0">0</option><option value="1">1</option><option value="2">2</option>
+              <option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option>
+            </select>
+          </label>
+          <label class="checkbox-row muted small" style="margin:0" title="Surprised: rolls initiative with disadvantage and misses their first turn"><input type="checkbox" id="cd-surprised" ${cb.surprised ? 'checked' : ''}/> Surprised</label>
           <span class="muted small" id="cd-death-status"></span>
         </div>
           </div>
@@ -9677,6 +9743,7 @@ const FEATURE_SECTION = {
             <button type="button" class="btn primary" id="cr-apply-heal" title="Requires healing spell or potion">Apply Heal</button>
             <button type="button" class="btn secondary" id="cr-apply-cond">Apply Condition</button>
             <label class="checkbox-row" style="margin:0"><input type="checkbox" id="cr-half" /> Half on save</label>
+            <label class="checkbox-row" style="margin:0" title="Nonlethal damage: a creature reduced to 0 HP drops to 1 HP and is unconscious instead of making death saves"><input type="checkbox" id="cr-nonlethal" /> Nonlethal</label>
             <select id="cr-save-ability" title="Save for half">
               <option value="str">STR</option><option value="dex" selected>DEX</option><option value="con">CON</option>
               <option value="int">INT</option><option value="wis">WIS</option><option value="cha">CHA</option>
@@ -9686,6 +9753,7 @@ const FEATURE_SECTION = {
             <input type="number" id="cr-cond-rounds" value="" placeholder="Rds" style="width:3.5rem" min="0" title="Duration rounds" />
             <button type="button" class="btn secondary btn-tiny" id="cr-copy-roll">Copy</button>
             <label class="checkbox-row" style="margin:0"><input type="checkbox" id="cr-force-crit" /> Force crit</label>
+            <label class="checkbox-row" style="margin:0" title="Great Weapon Master / Sharpshooter: −5 to attack rolls, +10 damage on a hit"><input type="checkbox" id="cr-gwm" /> GWM/SS −5/+10</label>
           </div>
           <div class="detail-block" style="margin-top:0.75rem">
             <div class="detail-label">Combat Log</div>
@@ -9913,6 +9981,7 @@ const FEATURE_SECTION = {
         }
       }
       const forceCrit = !!panel.querySelector('#cr-force-crit')?.checked;
+      const gwmOn = gwmSharpshooterOn(panel); // Great Weapon Master / Sharpshooter: −5 to hit
       // Attack roll only — damage is a separate step after HIT
       const advNow = (document.getElementById('cr-adv') && document.getElementById('cr-adv').value)
         || (panel.querySelector('#cr-adv') && panel.querySelector('#cr-adv').value)
@@ -9938,18 +10007,20 @@ const FEATURE_SECTION = {
       const attackMode = finalAdv ? 'adv' : (finalDis ? 'dis' : 'normal');
       const blessD = blessDieRoll(cb);
       const forceCritFinal = forceCrit || (!isRangedAtk && !!tgtForMods && (combatantHasCondition(tgtForMods, 'paralyzed') || combatantHasCondition(tgtForMods, 'unconscious')));
-      const condNote = (condMods && condMods.notes && condMods.notes.length)
+      const condNote = ((condMods && condMods.notes && condMods.notes.length)
         ? (' (' + condMods.notes.join('; ') + (blessD ? '; bless +' + blessD : '') + ')')
-        : (blessD ? (' (bless +' + blessD + ')') : '');
+        : (blessD ? (' (bless +' + blessD + ')') : '')) + (gwmOn ? ' (GWM/SS −5 to hit, +10 damage)' : '');
       const res = rollCombatAttack({
         adv: attackMode,
         toHit: toHitLive,
-        hitBonus: hitBonusLive + blessD,
+        hitBonus: hitBonusLive + blessD - (gwmOn ? 5 : 0),
         damage: '0',
         dmgBonus: 0,
         forceCrit: forceCritFinal,
         attackOnly: true
       });
+      // Making an attack reveals your position — the hiding condition ends
+      if (combatantHasCondition(cb, 'hiding')) { try { removeCondition(cb, 'hiding'); } catch (e) {} }
       // Prefer selected target AC if present
       let acVal = parseInt(panel.querySelector('#cr-ac')?.value, 10);
       let tgtCover = 0;
@@ -10093,12 +10164,15 @@ const FEATURE_SECTION = {
       const exprHasBonus = /[+-]\d+$/.test(String(expr).replace(/\s+/g,''));
       if (!exprHasBonus) total = dmg.total + bonus;
       else total = dmg.total;
+      // Great Weapon Master / Sharpshooter: +10 damage on a hit
+      const gwmDmg = gwmSharpshooterOn(panel);
+      if (gwmDmg) total += 10;
       // if both, avoid double count: prefer field bonus when expr has no trailing bonus
       const halfBox = !!panel.querySelector('#cr-half')?.checked;
       const previewHalf = halfBox ? Math.floor(total / 2) : total;
       const exprLabel = dmg.expr || expr;
       const rollHtml = `<div><strong>${escapeHtml(last.name || 'Attack')}</strong> · Damage Roll${last.isCrit ? ' (CRIT)' : ''} · ${escapeHtml(String(exprLabel))}</div>
-          <div>Damage: <strong>${total}</strong> <span class="muted">(${escapeHtml(dmg.detail)}${(!exprHasBonus && bonus) ? ((bonus >= 0 ? '+' : '') + bonus) : ''})</span>${halfBox ? ' · half preview ' + previewHalf : ''}</div>`;
+          <div>Damage: <strong>${total}</strong> <span class="muted">(${escapeHtml(dmg.detail)}${(!exprHasBonus && bonus) ? ((bonus >= 0 ? '+' : '') + bonus) : ''}${gwmDmg ? ' + 10 GWM/SS' : ''})</span>${halfBox ? ' · half preview ' + previewHalf : ''}</div>`;
       // Prefer real die faces for animation (d6/d8/etc.), not a default d20
       try { window.__pendingDiceFaces = faces.length ? faces : null; } catch (e) {}
       showRollHtml(rollHtml); // publishCombatRollResult → playPopupDiceAnimation uses __pendingDiceFaces
@@ -10207,17 +10281,19 @@ const FEATURE_SECTION = {
     panel.querySelector('#cr-roll-save')?.addEventListener('click', () => {
       const dc = parseInt(panel.querySelector('#cr-dc')?.value, 10) || 15;
       const adv = panel.querySelector('#cr-adv')?.value || 'normal';
+      const exhDis = exhaustionRollDis(cb); // exhaustion 3+ → disadvantage on saving throws
       const r1 = 1 + Math.floor(Math.random() * 20);
       const r2 = 1 + Math.floor(Math.random() * 20);
       let used = r1;
       if (adv === 'adv') used = Math.max(r1, r2);
-      if (adv === 'dis') used = Math.min(r1, r2);
+      else if (adv === 'dis' || exhDis) used = Math.min(r1, r2);
       const bonus = parseInt(panel.querySelector('#cr-hit-bonus')?.value, 10) || 0;
       const total = used + bonus;
       const ok = total >= dc;
       const box = panel.querySelector('#cr-result');
-      showRollHtml(`<div>Save: <strong>${used}${bonus ? (bonus >= 0 ? '+' : '') + bonus : ''} = ${total}</strong> vs DC ${dc} → <strong style="color:${ok ? '#8d8' : '#c66'}">${ok ? 'SUCCESS' : 'FAIL'}</strong></div>`);
-      appendLog(`Save ${total} vs DC ${dc}: ${ok ? 'SUCCESS' : 'FAIL'}`);
+      const disNote = (exhDis && adv !== 'adv') ? ' <span class="muted">(exhaustion: disadvantage)</span>' : '';
+      showRollHtml(`<div>Save: <strong>${used}${bonus ? (bonus >= 0 ? '+' : '') + bonus : ''} = ${total}</strong> vs DC ${dc} → <strong style="color:${ok ? '#8d8' : '#c66'}">${ok ? 'SUCCESS' : 'FAIL'}</strong>${disNote}</div>`);
+      appendLog(`Save ${total} vs DC ${dc}: ${ok ? 'SUCCESS' : 'FAIL'}` + ((exhDis && adv !== 'adv') ? ' (exhaustion: disadvantage)' : ''));
     });
 
     panel.querySelector('#cd-conditions')?.addEventListener('change', (e) => {
@@ -10385,10 +10461,18 @@ const FEATURE_SECTION = {
             left -= absorb;
           }
           const fromSpell = (window.__lastCombatRoll && window.__lastCombatRoll.name) || '';
+          const nonlethal = !!panel.querySelector('#cr-nonlethal')?.checked;
           if (/^harm$/i.test(String(fromSpell).trim())) {
             target.hp = Math.max(1, (target.hp || 0) - left);
           } else {
             target.hp = Math.max(0, (target.hp || 0) - left);
+          }
+          // Nonlethal damage: a creature reduced to 0 HP drops to 1 HP and is
+          // unconscious instead of starting death saves.
+          if (nonlethal && target.hp === 0 && !target.dead) {
+            target.hp = 1;
+            try { addCondition(target, 'unconscious'); } catch (e) {}
+            toast((target.name || 'Target') + ' — nonlethal damage: down to 1 HP, unconscious');
           }
           if ((typeof isConcentratingCombatant === 'function' ? isConcentratingCombatant(target) : target.concentrating) && left > 0) {
             try { if (typeof concentrationCheck === 'function') concentrationCheck(target, left); } catch (e) { console.warn(e); }
@@ -10839,7 +10923,30 @@ const FEATURE_SECTION = {
           cb.lastAction = labels[act] || act;
         }
         if (act === 'dodge') { try { addCondition(cb, 'dodging', 1); } catch (e) {} }
-        if (act === 'hide') { try { addCondition(cb, 'hiding', 1); } catch (e) {} }
+        if (act === 'hide') {
+          // Hide = a Stealth (Dexterity) check opposed by Passive Wisdom (Perception);
+          // exhaustion level 1+ gives disadvantage on ability checks.
+          try {
+            let combat = null;
+            try { combat = (typeof getActive === 'function' && typeof getCombat === 'function') ? getCombat(getActive()) : null; } catch (e) {}
+            let pp = 10;
+            if (combat && combat.combatants) {
+              combat.combatants.forEach(function(x) {
+                if (x === cb) return;
+                const hostile = typeof isPlayerCombatant === 'function' ? !isPlayerCombatant(x) : true;
+                if (hostile) pp = Math.max(pp, 10 + combatantSaveMod(x, 'wis'));
+              });
+            }
+            const dexChk = combatantSaveMod(cb, 'dex');
+            const r = rollD20WithAdv(false, exhaustionLevelFor(cb) >= 1);
+            const total = r.used + dexChk;
+            const hidden = total >= pp;
+            if (hidden) { try { addCondition(cb, 'hiding', 1); } catch (e) {} }
+            const note = (cb.name || 'Combatant') + ' Hide — Stealth ' + total + ' vs Passive Perception ' + pp + ': ' + (hidden ? 'hidden' : 'not hidden') + (r.mode === 'dis' ? ' (exhaustion: disadvantage)' : '');
+            try { appendSharedCombatLog(note, { names: [cb.name], ids: [cb.id] }); } catch (e) {}
+            try { toast(note); } catch (e) {}
+          } catch (e) { try { addCondition(cb, 'hiding', 1); } catch (e2) {} }
+        }
         if (act === 'disengage') { cb.disengage = true; }
         if (act === 'dash') {
           const sp = typeof parseSpeed === 'function' ? parseSpeed(cb.speed) : 30;
@@ -11047,6 +11154,37 @@ const FEATURE_SECTION = {
     });
     const cov = panel.querySelector('#cd-cover');
     if (cov) cov.value = String(cb.cover || 0);
+    panel.querySelector('#cd-exh-level')?.addEventListener('change', (e) => {
+      const lv = Math.max(0, Math.min(6, Number(e.target.value) || 0));
+      const prev = exhaustionLevelFor(cb);
+      cb.exhLevel = lv;
+      // Level 4 halves the HP maximum; remember the pre-exhaustion max so
+      // dropping below 4 restores it.
+      if (lv >= 4 && prev < 4 && cb.exhHpMaxBase == null) {
+        cb.exhHpMaxBase = Number(cb.hpMax) || 0;
+        cb.hpMax = Math.max(1, Math.ceil(cb.exhHpMaxBase / 2));
+        cb.hp = Math.min(Number(cb.hp) || 0, cb.hpMax);
+        toast('Exhaustion 4 — HP maximum halved to ' + cb.hpMax);
+      }
+      if (lv < 4 && prev >= 4 && cb.exhHpMaxBase != null) {
+        cb.hpMax = cb.exhHpMaxBase;
+        cb.exhHpMaxBase = null;
+        toast('Exhaustion below 4 — HP maximum restored to ' + cb.hpMax);
+      }
+      if (lv >= 6) {
+        cb.dead = true;
+        try { addCondition(cb, 'unconscious'); } catch (e2) {}
+        toast((cb.name || 'Combatant') + ' dies of exhaustion (level 6)');
+      }
+      save();
+      refreshCombatDetail();
+    });
+    const exhSel = panel.querySelector('#cd-exh-level');
+    if (exhSel) exhSel.value = String(exhaustionLevelFor(cb));
+    panel.querySelector('#cd-surprised')?.addEventListener('change', (e) => {
+      cb.surprised = !!e.target.checked;
+      save();
+    });
     const dsEl = panel.querySelector('#cd-death-status');
     if (dsEl && cb.deathSaves) {
       dsEl.textContent = (cb.hp <= 0 ? ('Death S' + (cb.deathSaves.successes||0) + '/F' + (cb.deathSaves.failures||0) + (cb.dead ? ' DEAD' : cb.stable ? ' stable' : '')) : '');
@@ -12412,8 +12550,25 @@ const FEATURE_SECTION = {
       prev.turnPhase = 'ended';
       try { appendSharedCombatLog('End turn: ' + (prev.name || 'Combatant'), { names: [prev.name], ids: [prev.id] }); } catch (e) {}
     }
-    combat.turnIndex = (combat.turnIndex + 1) % combat.combatants.length;
-    const next = combat.combatants[combat.turnIndex];
+    const n = combat.combatants.length;
+    const prevIdx = combat.turnIndex;
+    let idx = (prevIdx + 1) % n;
+    let wrapped = prevIdx + 1 >= n; // passed the end of the order → new round
+    let next = combat.combatants[idx];
+    // Surprise: a surprised creature does nothing on its first turn of combat.
+    // Skip its turn once (clearing the flag) so attacks against it keep advantage.
+    let guard = n;
+    while (guard-- > 0 && next && next.surprised) {
+      next.surprised = false;
+      const skipNote = (next.name || 'Combatant') + ' is surprised — misses this first turn';
+      try { appendSharedCombatLog(skipNote, { names: [next.name], ids: [next.id] }); } catch (e) {}
+      try { toast(skipNote); } catch (e) {}
+      const nxt = (idx + 1) % n;
+      if (nxt === 0) wrapped = true;
+      idx = nxt;
+      next = combat.combatants[idx];
+    }
+    combat.turnIndex = idx;
     if (next) {
       // DM Next Turn both ends previous and starts next (no separate Start turn required)
       let chNext = null;
@@ -12436,7 +12591,7 @@ const FEATURE_SECTION = {
       }
       try { appendSharedCombatLog('Start turn: ' + (next.name || 'Combatant'), { names: [next.name], ids: [next.id] }); } catch (e) {}
     }
-    if (combat.turnIndex === 0) {
+    if (wrapped) {
       combat.round = (combat.round || 1) + 1;
       try { appendSharedCombatLog('— Round ' + combat.round + ' —'); } catch (e) {}
       tickConditionDurations(combat);
@@ -12474,15 +12629,17 @@ const FEATURE_SECTION = {
     if (!c) return;
     const combat = getCombat(c);
     combat.combatants.forEach(cb => {
-      // d20 + keep relative dex bias if we stored notes; simple d20 for now, preserve existing as base offset
-      cb.init = Math.floor(Math.random() * 20) + 1;
+      // Surprise: a surprised creature rolls initiative with disadvantage (PHB)
+      const r = rollD20WithAdv(false, !!cb.surprised);
+      cb.init = r.used;
     });
     combat.combatants.sort((a, b) => (b.init || 0) - (a.init || 0));
     combat.turnIndex = 0;
     combat.round = 1;
     save();
     renderCombat();
-    toast('Initiative rolled');
+    const surCount = combat.combatants.filter(x => x.surprised).length;
+    toast('Initiative rolled' + (surCount ? ' — ' + surCount + ' surprised creature' + (surCount > 1 ? 's' : '') + ' rolled with disadvantage' : ''));
   }
 
   async function combatPickFromList(list, side, title) {
@@ -16810,11 +16967,13 @@ function escapeHtml(str) {
     const blessD = blessDieRoll(cb);
     const coverSave = coverSaveBonusFor(cb, ability); // cover aids Dex saves only
     mod += blessD + coverSave;
-    const disSave = (ab === 'str' || ab === 'dex') && combatantHasCondition(cb, 'restrained');
+    const disRestrained = (ab === 'str' || ab === 'dex') && combatantHasCondition(cb, 'restrained');
+    const disExh = exhaustionRollDis(cb); // exhaustion 3+ → disadvantage on saving throws
+    const disSave = disRestrained || disExh;
     const r = rollD20WithAdv(false, disSave);
     const total = r.used + mod;
     const ok = total >= dc;
-    const note = (cb.name || 'NPC') + ' ' + ab.toUpperCase() + ' save ' + r.used + (mod >= 0 ? '+' : '') + mod + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success (half)' : ' — fail (full)') + (blessD ? ' (bless +' + blessD + ')' : '') + (coverSave ? ' (cover +' + coverSave + ')' : '') + (disSave ? ' (restrained: disadvantage)' : '');
+    const note = (cb.name || 'NPC') + ' ' + ab.toUpperCase() + ' save ' + r.used + (mod >= 0 ? '+' : '') + mod + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success (half)' : ' — fail (full)') + (blessD ? ' (bless +' + blessD + ')' : '') + (coverSave ? ' (cover +' + coverSave + ')' : '') + (disRestrained ? ' (restrained: disadvantage)' : '') + (disExh ? ' (exhaustion ' + exhaustionLevelFor(cb) + ': disadvantage)' : '');
     try { appendSharedCombatLog(note); } catch (e) {}
     try { toast(note); } catch (e) {}
     return ok;
@@ -16841,7 +17000,7 @@ function escapeHtml(str) {
         if (d.type === 'request' && typeof isPlayerRole === 'function' && isPlayerRole()) {
           const mine = typeof getClaimedId === 'function' ? getClaimedId() : '';
           if (mine && d.combatantId && String(mine) !== String(d.combatantId)) return;
-          showHalfSavePopup({ id: d.combatantId, name: d.name, cover: d.cover, str: d.str, dex: d.dex, con: d.con, int: d.int, wis: d.wis, cha: d.cha, conditionList: d.conditionList || [] }, d.ability, d.dc, d.id, function(){});
+          showHalfSavePopup({ id: d.combatantId, name: d.name, cover: d.cover, exhLevel: d.exhLevel || 0, str: d.str, dex: d.dex, con: d.con, int: d.int, wis: d.wis, cha: d.cha, conditionList: d.conditionList || [] }, d.ability, d.dc, d.id, function(){});
         }
       };
     } catch (e) {}
@@ -16858,7 +17017,7 @@ function escapeHtml(str) {
     overlay.innerHTML = '<div class="con-check-card con-check-player">'
       + '<div class="con-check-title">Save for half</div>'
       + '<p><strong>' + (cb.name || 'Character') + '</strong> — ' + String(ability || 'dex').toUpperCase() + ' save</p>'
-      + '<p class="con-check-dc">DC <strong>' + dc + '</strong> · ' + String(ability || 'DEX').toUpperCase() + ' ' + (mod >= 0 ? '+' : '') + mod + (coverSave ? ' (+' + coverSave + ' cover)' : '') + '</p>'
+      + '<p class="con-check-dc">DC <strong>' + dc + '</strong> · ' + String(ability || 'DEX').toUpperCase() + ' ' + (mod >= 0 ? '+' : '') + mod + (coverSave ? ' (+' + coverSave + ' cover)' : '') + (exhaustionRollDis(cb) ? ' · exhaustion ' + exhaustionLevelFor(cb) + ' (dis)' : '') + '</p>'
       + '<button type="button" class="con-d20-btn" id="half-d20-' + saveId + '">d20</button>'
       + '<p class="muted small">Press the die to roll. Success takes half damage.</p>'
       + '<div class="con-check-result" hidden></div></div>';
@@ -16876,7 +17035,9 @@ function escapeHtml(str) {
         if (ticks > 8) {
           clearInterval(spin);
           const abS = String(ability || 'dex').toLowerCase();
-          const disSave = (abS === 'str' || abS === 'dex') && combatantHasCondition(cb, 'restrained');
+          const disRestrained = (abS === 'str' || abS === 'dex') && combatantHasCondition(cb, 'restrained');
+          const disExh = exhaustionRollDis(cb); // exhaustion 3+ → disadvantage on saving throws
+          const disSave = disRestrained || disExh;
           const r = rollD20WithAdv(false, disSave);
           const d20 = r.used;
           const blessD = blessDieRoll(cb);
@@ -16887,9 +17048,9 @@ function escapeHtml(str) {
           const box = overlay.querySelector('.con-check-result');
           if (box) {
             box.hidden = false;
-            box.textContent = d20 + (modTotal >= 0 ? '+' : '') + modTotal + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success, half damage' : ' — fail, full damage') + (blessD ? ' (bless +' + blessD + ')' : '') + (coverSave ? ' (cover +' + coverSave + ')' : '') + (disSave ? ' (restrained: disadvantage)' : '');
+            box.textContent = d20 + (modTotal >= 0 ? '+' : '') + modTotal + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success, half damage' : ' — fail, full damage') + (blessD ? ' (bless +' + blessD + ')' : '') + (coverSave ? ' (cover +' + coverSave + ')' : '') + (disRestrained ? ' (restrained: disadvantage)' : '') + (disExh ? ' (exhaustion ' + exhaustionLevelFor(cb) + ': dis)' : '');
           }
-          const text = (cb.name || 'PC') + ' ' + String(ability || 'DEX').toUpperCase() + ' save ' + d20 + (modTotal >= 0 ? '+' : '') + modTotal + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success (half)' : ' — fail (full)') + (blessD ? ' (bless +' + blessD + ')' : '') + (coverSave ? ' (cover +' + coverSave + ')' : '') + (disSave ? ' (restrained: disadvantage)' : '');
+          const text = (cb.name || 'PC') + ' ' + String(ability || 'DEX').toUpperCase() + ' save ' + d20 + (modTotal >= 0 ? '+' : '') + modTotal + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success (half)' : ' — fail (full)') + (blessD ? ' (bless +' + blessD + ')' : '') + (coverSave ? ' (cover +' + coverSave + ')' : '') + (disRestrained ? ' (restrained: disadvantage)' : '') + (disExh ? ' (exhaustion ' + exhaustionLevelFor(cb) + ': disadvantage)' : '');
           try { appendSharedCombatLog(text); } catch (e) {}
           try {
             const bc = halfSaveChannel();
@@ -16929,6 +17090,7 @@ function escapeHtml(str) {
         if (bc) bc.postMessage({
           type: 'request', id: saveId, combatantId: cb.id, name: cb.name, ability: ability, dc: dc,
           cover: cb.cover,
+          exhLevel: exhaustionLevelFor(cb),
           str: cb.str, dex: cb.dex, con: cb.con, int: cb.int, wis: cb.wis, cha: cb.cha,
           conditionList: normalizeConditionList(cb)
         });
