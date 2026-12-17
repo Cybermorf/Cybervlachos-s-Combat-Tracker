@@ -1114,6 +1114,9 @@
         resistances: opts.resistances || '',
         immunities: '',
         vulnerabilities: '',
+        feats: opts.feats || [],
+        class: opts.class || '',
+        level: opts.level || 1,
         tempHp: 0,
         concentrating: opts.concentrating || false,
         combatSpellSlots: opts.slots || null
@@ -1248,6 +1251,24 @@
         'exh2 speed ' + spd2 + ' (want 15) · exh5 speed ' + spd5 + ' (want 0) · ' +
         'exh3 attack dis ' + exhDis + ' (want true) · exh2 save dis ' + exhaustionRollDis(exh2) + ' (want false) · ' +
         'surprised target advantage ' + surAdv + ' (want true) · clean target advantage ' + cleanAdv + ' (want false)');
+
+      // 10) Feat mechanical resolution — Alert init/surprise (2014), Mobile speed,
+      // Feral Instinct initiative advantage. The 2024 feats (Archery, Alert 2024,
+      // Boon of Truesight) join these assertions once srd-5.2.1-feats-data.js lands.
+      var featAlert = mkSandbox('REG Alert', 'party', { feats: ['Alert'] });
+      var featMob = mkSandbox('REG Mobile', 'party', { feats: ['Mobile'], speed: 30 });
+      var featBarb = mkSandbox('REG Barb5', 'party', { class: 'Barbarian', level: 5 });
+      var featBarb4 = mkSandbox('REG Barb4', 'party', { class: 'Barbarian', level: 4 });
+      var alertInit = featInitiativeBonusFor(featAlert);
+      var alertNoSur = featNoSurpriseFor(featAlert);
+      var mobSpeed = effectiveSpeedFor(featMob);
+      var barbAdv = featInitiativeAdvFor(featBarb);
+      var barb4Adv = featInitiativeAdvFor(featBarb4);
+      add('Feat mechanics',
+        alertInit === 5 && alertNoSur === true && mobSpeed === 40 &&
+        barbAdv === true && barb4Adv === false,
+        'Alert 2014 init +' + alertInit + ' (want 5) · Alert no-surprise ' + alertNoSur + ' (want true) · ' +
+        'Mobile speed ' + mobSpeed + ' (want 40) · Feral Instinct barb5 ' + barbAdv + ' / barb4 ' + barb4Adv + ' (want true/false)');
 
       // Clean up the sessionStorage keys this run created
       try {
@@ -2269,10 +2290,41 @@ function requestMapVideoFromPeers() {
         name: f.name,
         prerequisite: f.prerequisite || '',
         text: f.text || f.description || f.notes || '',
-        source: source || f.source || ''
+        source: source || f.source || '',
+        // Carried when present: the 2024 SRD set tags edition/category/repeatable
+        edition: f.edition || undefined,
+        category: f.category || undefined,
+        repeatable: !!f.repeatable
       });
     };
     if (typeof SRD_FEATS !== 'undefined') SRD_FEATS.forEach(f => add(f, 'SRD'));
+    // Official SRD 5.2.1 (2024) feats (window.SRD521_FEATS, js/srd-5.2.1-feats-data.js).
+    // Collisions with the 2014-era set above resolve by suffix: id gains '-2024',
+    // display name gains ' (2024)' — legacy character sheets keep resolving their
+    // original 2014 entries.
+    const srd521 = (typeof window !== 'undefined' && Array.isArray(window.SRD521_FEATS)) ? window.SRD521_FEATS : [];
+    srd521.forEach(f => {
+      if (!f || !f.name) return;
+      const slug = String(f.id || f.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      let name = String(f.name);
+      let id = slug;
+      const idTaken = byId.has(id);
+      const nameTaken = [...byId.values()].some(x => String(x.name).toLowerCase() === name.toLowerCase());
+      if (idTaken || nameTaken) {
+        name = name + ' (2024)';
+        id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+        if (byId.has(id)) id = id + '-2024';
+      }
+      add({
+        id: id,
+        name: name,
+        prerequisite: f.prerequisite || '',
+        text: Array.isArray(f.benefits) ? f.benefits.join(' ') : (f.text || f.description || ''),
+        edition: '2024',
+        category: f.category || '',
+        repeatable: !!f.repeatable
+      }, f.source || 'SRD 5.2.1 (2024)');
+    });
     const custom = (typeof window !== 'undefined' && Array.isArray(window.CUSTOM_FEATS)) ? window.CUSTOM_FEATS : [];
     custom.forEach(f => add(f, f.source || 'Custom'));
     const extra = (typeof window !== 'undefined' && Array.isArray(window.FEATS)) ? window.FEATS : [];
@@ -6710,6 +6762,10 @@ const FEATURE_SECTION = {
       legendaryActionsUsed: (n.legendaryActionsUsed != null ? n.legendaryActionsUsed : ch.legendaryActionsUsed) || 0,
       resistances: n.resistances || '',
       immunities: n.immunities || '',
+      // Feats for mechanical resolution (featMechanicsFor). Prefer the normalized
+      // character, fall back to the raw roster entry — normalizeCharacter has
+      // historically dropped fields.
+      feats: (Array.isArray(n.feats) && n.feats.length ? n.feats : (Array.isArray(ch.feats) ? ch.feats : [])),
       speed: n.speed || '30 ft.',
       tempHp: 0,
       concentrating: false,
@@ -7170,6 +7226,7 @@ const FEATURE_SECTION = {
       }
     } catch (eM) {}
     const isRangedAtk = isRangedAttackName(atkName);
+    const featBonus = featAttackBonusFor(cb, { ranged: isRangedAtk }); // Archery (2024): +2 ranged attack rolls
     const condMods = tgtForMods ? getAttackModifiers(cb, tgtForMods, { ranged: isRangedAtk }) : null;
     const manualAdv = adv === 'adv';
     const manualDis = adv === 'dis';
@@ -7183,11 +7240,11 @@ const FEATURE_SECTION = {
     const forceCritFinal = forceCrit || (!isRangedAtk && !!tgtForMods && (combatantHasCondition(tgtForMods, 'paralyzed') || combatantHasCondition(tgtForMods, 'unconscious')));
     const condNote = ((condMods && condMods.notes && condMods.notes.length)
       ? (' (' + condMods.notes.join('; ') + (blessD ? '; bless +' + blessD : '') + ')')
-      : (blessD ? (' (bless +' + blessD + ')') : '')) + (gwmOn ? ' (GWM/SS −5 to hit, +10 damage)' : '');
+      : (blessD ? (' (bless +' + blessD + ')') : '')) + (gwmOn ? ' (GWM/SS −5 to hit, +10 damage)' : '') + (featBonus ? ' (feat: +' + featBonus + ' to hit)' : '');
     const res = rollCombatAttack({
       adv: attackMode,
       toHit: toHit,
-      hitBonus: hitBonus + blessD - (gwmOn ? 5 : 0),
+      hitBonus: hitBonus + blessD + featBonus - (gwmOn ? 5 : 0),
       damage: '0',
       dmgBonus: 0,
       forceCrit: forceCritFinal,
@@ -7990,7 +8047,8 @@ const FEATURE_SECTION = {
       if (opts.ranged) { dis = true; notes.push('prone vs ranged'); }
       else { adv = true; notes.push('prone vs melee'); }
     }
-    if (combatantHasCondition(target, 'invisible')) { dis = true; notes.push('target invisible'); }
+    // Boon of Truesight (2024): seeing through invisibility means no disadvantage here
+    if (combatantHasCondition(target, 'invisible') && !seesInvisible(attacker)) { dis = true; notes.push('target invisible'); }
     // Cover
     const cover = Number(target.cover) || 0; // 0, 2 half, 5 three-quarters
     return { adv, dis, cover, notes };
@@ -8025,6 +8083,73 @@ const FEATURE_SECTION = {
     return !!(el && el.checked);
   }
 
+  // ─── Feat mechanical resolution ───────────────────────────────────────────
+  // FEAT_MECHANICS (js/feats-data.js) declares what each feat does; these
+  // helpers resolve a combatant's feat list into effects the combat hooks read,
+  // so feats apply automatically instead of being descriptive text only.
+  function featMechanicsFor(cb) {
+    if (!cb) return [];
+    const list = Array.isArray(cb.feats) ? cb.feats : [];
+    const reg = (typeof window !== 'undefined' && window.FEAT_MECHANICS) ? window.FEAT_MECHANICS : null;
+    if (!reg) return [];
+    const out = [];
+    list.forEach(raw => {
+      const f = findFeat(raw);
+      if (!f || !reg[f.id]) return;
+      const m = reg[f.id];
+      if (Array.isArray(m.effects)) out.push.apply(out, m.effects);
+    });
+    return out;
+  }
+  /** First declared effect of a type (optionally gated by `when`). */
+  function featEffectFor(cb, type, when) {
+    const es = featMechanicsFor(cb).filter(e => e && e.type === type && (!when || e.when === when));
+    return es.length ? es[0] : null;
+  }
+  function featHasEffect(cb, type) {
+    return !!featEffectFor(cb, type);
+  }
+  /** Alert: +5 (2014) or +proficiency bonus (2024) to initiative. */
+  function featInitiativeBonusFor(cb) {
+    const e = featEffectFor(cb, 'initBonus');
+    if (!e) return 0;
+    const v = e.value;
+    if (v === 'pb' || v === 'proficiency') {
+      const lvl = Math.max(1, Number(cb && cb.level) || 1);
+      return (typeof proficiencyBonusForLevel === 'function') ? (Number(proficiencyBonusForLevel(lvl)) || 0) : (2 + Math.floor((lvl - 1) / 4));
+    }
+    return Number(v) || 0;
+  }
+  /** Alert (2014): a conscious creature with this feat can't be surprised. */
+  function featNoSurpriseFor(cb) {
+    return featHasEffect(cb, 'noSurprise');
+  }
+  /** Advantage on initiative: feat-driven, or Feral Instinct (Barbarian 5+, automatic). */
+  function featInitiativeAdvFor(cb) {
+    if (featHasEffect(cb, 'initAdv')) return true;
+    const cls = String((cb && cb.class) || '').toLowerCase();
+    const lvl = Math.max(1, Number(cb && cb.level) || 1);
+    return /barbar/i.test(cls) && lvl >= 5;
+  }
+  /** Feat bonus to attack rolls, gated by ranged/melee context (Archery: +2 ranged). */
+  function featAttackBonusFor(cb, opts) {
+    const e = featEffectFor(cb, 'attackBonus');
+    if (!e) return 0;
+    opts = opts || {};
+    if (e.ranged && !opts.ranged) return 0;
+    if (e.melee && opts.ranged) return 0;
+    return Number(e.value) || 0;
+  }
+  /** Flat speed bonus from feats (Mobile: +10). Exhaustion still halves it after. */
+  function featSpeedBonusFor(cb) {
+    const e = featEffectFor(cb, 'speedBonus');
+    return e ? (Number(e.value) || 0) : 0;
+  }
+  /** Boon of Truesight (2024): invisibility gives no advantage against you. */
+  function seesInvisible(cb) {
+    return featHasEffect(cb, 'seeInvisible');
+  }
+
   /** Effective speed after conditions: grappled/restrained/paralyzed/petrified/
    *  stunned/unconscious -> 0; blinded -> half base; otherwise the parsed speed. */
   function effectiveSpeedFor(cb) {
@@ -8035,7 +8160,7 @@ const FEATURE_SECTION = {
     // Exhaustion ladder: level 2 halves speed, level 5 reduces it to 0
     const exh = exhaustionLevelFor(cb);
     if (exh >= 5) return 0;
-    let sp = base;
+    let sp = base + featSpeedBonusFor(cb); // Mobile: +10 ft. — exhaustion still halves the total
     if (exh >= 2) sp = Math.floor(sp / 2);
     if (combatantHasCondition(cb, 'blinded')) sp = Math.floor(sp / 2);
     return sp;
@@ -9996,6 +10121,7 @@ const FEATURE_SECTION = {
         if (packsM && packsM[0] && packsM[0].target) tgtForMods = packsM[0].target;
       } catch (eM) {}
       const isRangedAtk = isRangedAttackName(atkName);
+      const featBonus = featAttackBonusFor(cb, { ranged: isRangedAtk }); // Archery (2024): +2 ranged attack rolls
       const condMods = tgtForMods ? getAttackModifiers(cb, tgtForMods, { ranged: isRangedAtk }) : null;
       const manualAdv = advNow === 'adv';
       const manualDis = advNow === 'dis';
@@ -10009,11 +10135,11 @@ const FEATURE_SECTION = {
       const forceCritFinal = forceCrit || (!isRangedAtk && !!tgtForMods && (combatantHasCondition(tgtForMods, 'paralyzed') || combatantHasCondition(tgtForMods, 'unconscious')));
       const condNote = ((condMods && condMods.notes && condMods.notes.length)
         ? (' (' + condMods.notes.join('; ') + (blessD ? '; bless +' + blessD : '') + ')')
-        : (blessD ? (' (bless +' + blessD + ')') : '')) + (gwmOn ? ' (GWM/SS −5 to hit, +10 damage)' : '');
+        : (blessD ? (' (bless +' + blessD + ')') : '')) + (gwmOn ? ' (GWM/SS −5 to hit, +10 damage)' : '') + (featBonus ? ' (feat: +' + featBonus + ' to hit)' : '');
       const res = rollCombatAttack({
         adv: attackMode,
         toHit: toHitLive,
-        hitBonus: hitBonusLive + blessD - (gwmOn ? 5 : 0),
+        hitBonus: hitBonusLive + blessD + featBonus - (gwmOn ? 5 : 0),
         damage: '0',
         dmgBonus: 0,
         forceCrit: forceCritFinal,
@@ -12557,8 +12683,9 @@ const FEATURE_SECTION = {
     let next = combat.combatants[idx];
     // Surprise: a surprised creature does nothing on its first turn of combat.
     // Skip its turn once (clearing the flag) so attacks against it keep advantage.
+    // Alert (2014): a conscious creature with the feat is never surprised — no skip.
     let guard = n;
-    while (guard-- > 0 && next && next.surprised) {
+    while (guard-- > 0 && next && next.surprised && !featNoSurpriseFor(next)) {
       next.surprised = false;
       const skipNote = (next.name || 'Combatant') + ' is surprised — misses this first turn';
       try { appendSharedCombatLog(skipNote, { names: [next.name], ids: [next.id] }); } catch (e) {}
@@ -12628,18 +12755,24 @@ const FEATURE_SECTION = {
     const c = getActive();
     if (!c) return;
     const combat = getCombat(c);
+    let featInitHelped = 0;
     combat.combatants.forEach(cb => {
-      // Surprise: a surprised creature rolls initiative with disadvantage (PHB)
-      const r = rollD20WithAdv(false, !!cb.surprised);
-      cb.init = r.used;
+      // Surprise: a surprised creature rolls initiative with disadvantage (PHB).
+      // Alert (2014) means a conscious creature can't be surprised.
+      const noSurprise = featNoSurpriseFor(cb);
+      const initAdv = featInitiativeAdvFor(cb); // Feral Instinct: Barbarian 5+
+      const r = rollD20WithAdv(initAdv, !!cb.surprised && !noSurprise);
+      const initBonus = featInitiativeBonusFor(cb); // Alert: +5 (2014) / +PB (2024)
+      cb.init = r.used + initBonus;
+      if (initAdv || initBonus) featInitHelped++;
     });
     combat.combatants.sort((a, b) => (b.init || 0) - (a.init || 0));
     combat.turnIndex = 0;
     combat.round = 1;
     save();
     renderCombat();
-    const surCount = combat.combatants.filter(x => x.surprised).length;
-    toast('Initiative rolled' + (surCount ? ' — ' + surCount + ' surprised creature' + (surCount > 1 ? 's' : '') + ' rolled with disadvantage' : ''));
+    const disCount = combat.combatants.filter(x => x.surprised && !featNoSurpriseFor(x)).length;
+    toast('Initiative rolled' + (disCount ? ' — ' + disCount + ' surprised creature' + (disCount > 1 ? 's' : '') + ' rolled with disadvantage' : '') + (featInitHelped ? ' — ' + featInitHelped + ' creature' + (featInitHelped > 1 ? 's' : '') + ' benefited from a feat or class feature' : ''));
   }
 
   async function combatPickFromList(list, side, title) {
