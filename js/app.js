@@ -1258,8 +1258,8 @@
       // through the merged SRD 5.2.1 library.
       var featAlert = mkSandbox('REG Alert', 'party', { feats: ['Alert'] });
       var featMob = mkSandbox('REG Mobile', 'party', { feats: ['Mobile'], speed: 30 });
-      var featBarb = mkSandbox('REG Barb5', 'party', { class: 'Barbarian', level: 5 });
-      var featBarb4 = mkSandbox('REG Barb4', 'party', { class: 'Barbarian', level: 4 });
+      var featBarb = mkSandbox('REG Barb7', 'party', { class: 'Barbarian', level: 7 });
+      var featBarb4 = mkSandbox('REG Barb6', 'party', { class: 'Barbarian', level: 6 });
       var featAlert24 = mkSandbox('REG Alert24', 'party', { feats: ['alert-2024'], level: 17 });
       var featArch = mkSandbox('REG Archery', 'party', { feats: ['archery'] });
       var featTru = mkSandbox('REG Truesight', 'party', { feats: ['boon-of-truesight'] });
@@ -1279,10 +1279,28 @@
         alert24Init === 6 && alert24NoSur === false &&
         archRanged === 2 && archMelee === 0 && truSees === true,
         'Alert 2014 init +' + alertInit + ' (want 5) · Alert no-surprise ' + alertNoSur + ' (want true) · ' +
-        'Mobile speed ' + mobSpeed + ' (want 40) · Feral Instinct barb5 ' + barbAdv + ' / barb4 ' + barb4Adv + ' (want true/false) · ' +
+        'Mobile speed ' + mobSpeed + ' (want 40) · Feral Instinct barb7 ' + barbAdv + ' / barb6 ' + barb4Adv + ' (want true/false) · ' +
         'Alert 2024 init +' + alert24Init + ' (want 6) · Alert 2024 no-surprise ' + alert24NoSur + ' (want false) · ' +
         'Archery ranged +' + archRanged + ' / melee +' + archMelee + ' (want 2/0) · ' +
         'Truesight sees invisible ' + truSees + ' (want true)');
+
+      // 11) Class-feature mechanics — Rage Damage ladder for raging barbarians
+      // (2024 table: +2 L1-8, +3 L9-15, +4 L16+), gated on the raging state
+      // and the barbarian class; not raging or a different class gives 0.
+      var rageL1 = mkSandbox('REG Rage1', 'party', { class: 'Barbarian', level: 1, conditions: 'raging' });
+      var rageL9 = mkSandbox('REG Rage9', 'party', { class: 'Barbarian', level: 9, conditions: 'raging' });
+      var rageL16 = mkSandbox('REG Rage16', 'party', { class: 'Barbarian', level: 16, conditions: 'raging' });
+      var rageOff = mkSandbox('REG RageOff', 'party', { class: 'Barbarian', level: 9 });
+      var rageFighter = mkSandbox('REG RageF', 'party', { class: 'Fighter', level: 9, conditions: 'raging' });
+      var d1 = classFeatureDamageBonusFor(rageL1);
+      var d9 = classFeatureDamageBonusFor(rageL9);
+      var d16 = classFeatureDamageBonusFor(rageL16);
+      var dOff = classFeatureDamageBonusFor(rageOff);
+      var dF = classFeatureDamageBonusFor(rageFighter);
+      add('Class-feature mechanics',
+        d1 === 2 && d9 === 3 && d16 === 4 && dOff === 0 && dF === 0,
+        'Rage damage barb1 ' + d1 + ' / barb9 ' + d9 + ' / barb16 ' + d16 + ' (want 2/3/4) · ' +
+        'not raging ' + dOff + ' (want 0) · raging Fighter ' + dF + ' (want 0)');
 
       // Clean up the sessionStorage keys this run created
       try {
@@ -7492,9 +7510,11 @@ const FEATURE_SECTION = {
     let total = exprHasBonus ? dmg.total : (dmg.total + bonus);
     const gwmDmg = gwmSharpshooterOn(null); // Great Weapon Master / Sharpshooter: +10 damage
     if (gwmDmg) total += 10;
+    const rageDmg = classFeatureDamageBonusFor(cb); // Rage Damage: raging barbarian (+2/+3/+4)
+    if (rageDmg) total += rageDmg;
     const halfBox = !!(document.getElementById('cr-half') && document.getElementById('cr-half').checked);
     const rollHtml = '<div><strong>' + (last.name || 'Attack') + '</strong> · Damage Roll' + (last.isCrit ? ' (CRIT)' : '') + ' · ' + (dmg.expr || expr) + '</div>'
-      + '<div>Damage: <strong>' + total + '</strong> <span class="muted">(' + dmg.detail + ')' + (gwmDmg ? ' + 10 GWM/SS' : '') + '</span></div>';
+      + '<div>Damage: <strong>' + total + '</strong> <span class="muted">(' + dmg.detail + ')' + (gwmDmg ? ' + 10 GWM/SS' : '') + (rageDmg ? ' + ' + rageDmg + ' Rage' : '') + '</span></div>';
     try { window.__pendingDiceFaces = faces.length ? faces : null; } catch (e) {}
     try { if (typeof publishCombatRollResult === 'function') publishCombatRollResult(rollHtml, cb); } catch (e) {}
     window.__lastCombatRoll = Object.assign({}, last, { damage: total, heal: 0, hit: true, canDamage: true, applied: false });
@@ -8138,12 +8158,13 @@ const FEATURE_SECTION = {
   function featNoSurpriseFor(cb) {
     return featHasEffect(cb, 'noSurprise');
   }
-  /** Advantage on initiative: feat-driven, or Feral Instinct (Barbarian 5+, automatic). */
+  /** Advantage on initiative: feat-driven, or Feral Instinct (Barbarian 7+,
+   *  automatic — Feral Instinct is a 7th-level feature in both editions). */
   function featInitiativeAdvFor(cb) {
     if (featHasEffect(cb, 'initAdv')) return true;
     const cls = String((cb && cb.class) || '').toLowerCase();
     const lvl = Math.max(1, Number(cb && cb.level) || 1);
-    return /barbar/i.test(cls) && lvl >= 5;
+    return /barbar/i.test(cls) && lvl >= 7;
   }
   /** Feat bonus to attack rolls, gated by ranged/melee context (Archery: +2 ranged). */
   function featAttackBonusFor(cb, opts) {
@@ -8162,6 +8183,54 @@ const FEATURE_SECTION = {
   /** Boon of Truesight (2024): invisibility gives no advantage against you. */
   function seesInvisible(cb) {
     return featHasEffect(cb, 'seeInvisible');
+  }
+
+  /** Resolve a class-feature effect for a combatant from
+   *  window.CLASS_FEATURE_MECHANICS: the entry class list must loosely
+   *  match the combatant class and the combatant level must be at least
+   *  the entry minLevel. Engine-handled entries are skipped so their
+   *  effects are not double-resolved. */
+  function classFeatureEffectFor(cb, type) {
+    var R = window.CLASS_FEATURE_MECHANICS || {};
+    var cls = String((cb && cb.class) || '').toLowerCase();
+    var lvl = Math.max(1, Number(cb && cb.level) || 1);
+    var keys = Object.keys(R);
+    for (var i = 0; i < keys.length; i++) {
+      var entry = R[keys[i]];
+      if (!entry || entry.engineHandled || !Array.isArray(entry.effects)) continue;
+      var clsOk = false;
+      var classes = Array.isArray(entry.classes) ? entry.classes : [];
+      for (var j = 0; j < classes.length; j++) {
+        if (cls.indexOf(String(classes[j]).toLowerCase()) !== -1) { clsOk = true; break; }
+      }
+      if (!clsOk || lvl < (Number(entry.minLevel) || 1)) continue;
+      for (var k = 0; k < entry.effects.length; k++) {
+        var e = entry.effects[k];
+        if (e && e.type === type) return e;
+      }
+    }
+    return null;
+  }
+  /** True when the combatant class/level qualifies for a class-feature effect. */
+  function classFeatureHasEffect(cb, type) {
+    return !!classFeatureEffectFor(cb, type);
+  }
+  /** Rage Damage: bonus damage while a barbarian is raging. Ladder from the
+   *  2024 Barbarian Features table: +2 (levels 1-8), +3 (9-15), +4 (16+).
+   *  The official rule scopes it to Strength attacks; damage rolls do not
+   *  track weapon attribute, so it applies to any damage roll by a raging
+   *  barbarian (the roll label shows it so the DM can adjust). */
+  function classFeatureDamageBonusFor(cb) {
+    if (typeof isCombatantRaging !== 'function' || !isCombatantRaging(cb)) return 0;
+    var e = classFeatureEffectFor(cb, 'rageDamage');
+    if (!e || !Array.isArray(e.ladder)) return 0;
+    var lvl = Math.max(1, Number(cb && cb.level) || 1);
+    var v = 0;
+    for (var i = 0; i < e.ladder.length; i++) {
+      var r = e.ladder[i];
+      if (lvl >= (Number(r.min) || 0)) v = Math.max(v, Number(r.val) || 0);
+    }
+    return v;
   }
 
   /** Effective speed after conditions: grappled/restrained/paralyzed/petrified/
@@ -10307,12 +10376,14 @@ const FEATURE_SECTION = {
       // Great Weapon Master / Sharpshooter: +10 damage on a hit
       const gwmDmg = gwmSharpshooterOn(panel);
       if (gwmDmg) total += 10;
+      const rageDmg = classFeatureDamageBonusFor(cb); // Rage Damage: raging barbarian (+2/+3/+4)
+      if (rageDmg) total += rageDmg;
       // if both, avoid double count: prefer field bonus when expr has no trailing bonus
       const halfBox = !!panel.querySelector('#cr-half')?.checked;
       const previewHalf = halfBox ? Math.floor(total / 2) : total;
       const exprLabel = dmg.expr || expr;
       const rollHtml = `<div><strong>${escapeHtml(last.name || 'Attack')}</strong> · Damage Roll${last.isCrit ? ' (CRIT)' : ''} · ${escapeHtml(String(exprLabel))}</div>
-          <div>Damage: <strong>${total}</strong> <span class="muted">(${escapeHtml(dmg.detail)}${(!exprHasBonus && bonus) ? ((bonus >= 0 ? '+' : '') + bonus) : ''}${gwmDmg ? ' + 10 GWM/SS' : ''})</span>${halfBox ? ' · half preview ' + previewHalf : ''}</div>`;
+          <div>Damage: <strong>${total}</strong> <span class="muted">(${escapeHtml(dmg.detail)}${(!exprHasBonus && bonus) ? ((bonus >= 0 ? '+' : '') + bonus) : ''}${gwmDmg ? ' + 10 GWM/SS' : ''}${rageDmg ? ' + ' + rageDmg + ' Rage' : ''})</span>${halfBox ? ' · half preview ' + previewHalf : ''}</div>`;
       // Prefer real die faces for animation (d6/d8/etc.), not a default d20
       try { window.__pendingDiceFaces = faces.length ? faces : null; } catch (e) {}
       showRollHtml(rollHtml); // publishCombatRollResult → playPopupDiceAnimation uses __pendingDiceFaces
@@ -12774,7 +12845,7 @@ const FEATURE_SECTION = {
       // Surprise: a surprised creature rolls initiative with disadvantage (PHB).
       // Alert (2014) means a conscious creature can't be surprised.
       const noSurprise = featNoSurpriseFor(cb);
-      const initAdv = featInitiativeAdvFor(cb); // Feral Instinct: Barbarian 5+
+      const initAdv = featInitiativeAdvFor(cb); // Feral Instinct: Barbarian 7+
       const r = rollD20WithAdv(initAdv, !!cb.surprised && !noSurprise);
       const initBonus = featInitiativeBonusFor(cb); // Alert: +5 (2014) / +PB (2024)
       cb.init = r.used + initBonus;

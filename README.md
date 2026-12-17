@@ -113,7 +113,40 @@ A rules audit on 2026-12-15 confirmed the tracker already enforces initiative, a
 
 ### Later
 
-Larger projects; none of these is next.
+Larger projects; none of these is next. The feats and class-features
+project runs in the steps below; the multiclass project follows it, and
+the Dungeon Alchemist / Foundry / Roll20 sync stays last.
+
+**Mechanical resolution for feats and class features** — steps:
+
+1. **Framework — done.** `js/feats-data.js` declares each feat's mechanical
+   effects and the engine resolves them: initiative bonus and surprise
+   immunity, ranged attack bonus, speed bonus, and see-invisible apply
+   automatically.
+2. **Official data — done.** The 17 SRD 5.2.1 (2024) feats are merged into
+   the library with 2024/2014 collision handling, and
+   `data/srd-5.2.1-classes.json` records all 12 classes with level-gated
+   feature text.
+3. **Class features — started.** `js/class-features-data.js` mirrors the
+   feat registry for class features, resolved from each combatant's class
+   and level. Rage Damage (+2/+3/+4 ladder on both damage rolls) is wired,
+   and Feral Instinct now correctly requires Barbarian 7 (it fired at 5).
+   Remaining: Reckless Attack, Unarmored Defense, Fast Movement, Danger
+   Sense, Weapon Mastery — each waits on an engine hook (armor-worn flag,
+   attack-time choice, save-advantage) noted in the registry.
+4. **Deferred feat hooks.** Damage-dice feats (Great Weapon Fighting, Savage
+   Attacker), armor-conditional AC and damage reduction (Defense, Dual
+   Wielder, Heavy Armor Master), concentration saves (War Caster), and
+   reaction/economy feats (Sentinel, Polearm Master, Charger) — each needs
+   the engine hook listed in the registry notes.
+5. **Regression coverage.** Each batch extends the in-page regression
+   harness with sandbox combatants and asserted outcomes.
+
+- Multiclass characters up to level 60 — a character combining three
+  level-20 classes. The data model must move from a single class+level to
+  per-class levels: features gate on the level in that class (Rage uses,
+  Weapon Mastery count, subclass features), while the proficiency bonus
+  and hit points scale with the total character level past the 20-level
+  table. Builds on the class-features registry above.
 
 - Live Dungeon Alchemist sync, and two-way import with Foundry VTT or Roll20.
-- Mechanical resolution for feats and class features — the framework now exists: `js/feats-data.js` declares each feat's mechanical effects and the engine resolves them through it. Alert (+5 initiative, no surprise), Mobile (+10 speed), and Feral Instinct (Barbarian 5+, initiative advantage) apply automatically today; the 2024 feats (Archery +2 to ranged attack rolls, Alert 2024 +proficiency-bonus initiative, Boon of Truesight against invisibility) are live through the merged SRD 5.2.1 library — 17 official feats, with 2024/2014 name collisions resolved so legacy sheets keep their original feats. Still descriptive: damage-dice feats (Great Weapon Fighting, Savage Attacker), armor-conditional AC and damage reduction (Defense, Dual Wielder, Heavy Armor Master), concentration saves (War Caster), and reaction/economy feats (Sentinel, Polearm Master, Charger) — each needs an engine hook listed in the registry notes.
