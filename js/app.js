@@ -3552,6 +3552,9 @@ function beginCombatantTurn(cb, ch) {
     // Reckless Attack ends at the start of the barbarian's next turn: attacks
     // against them no longer draw advantage once their turn resumes.
     cb.recklessActive = false;
+    // Boon of Combat Prowess: Peerless Aim's once-per-turn miss→hit conversion
+    // refreshes at the start of the holder's next turn.
+    cb.peerlessAimUsed = false;
     // Weapon Mastery riders wielded by this combatant expire at the start of
     // its next turn: Sap's Disadvantage and Slow's −10 ft. clear here. (Vex is
     // consumed when the wielder attacks the creature, not swept.)
@@ -7436,8 +7439,17 @@ const FEATURE_SECTION = {
     let hitLine = '';
     if (!isNaN(acVal)) {
       hits = res.isFumble ? false : (res.isCrit || res.hitTotal >= acVal);
+      // Boon of Combat Prowess (2024): Peerless Aim — when you miss with an
+      // attack roll you can hit instead, once per turn. The tracker converts
+      // automatically and logs it; the flag clears at the holder's next turn.
+      let peerlessNote = '';
+      if (!hits && featHasEffect(cb, 'missToHit') && !cb.peerlessAimUsed) {
+        hits = true;
+        cb.peerlessAimUsed = true;
+        peerlessNote = ' (Peerless Aim: miss → hit)';
+      }
       const covNote = tgtCover > 0 ? (' (+' + tgtCover + ' cover)') : '';
-      hitLine = hits ? (' · HIT vs AC ' + acVal + covNote) : (' · MISS vs AC ' + acVal + covNote);
+      hitLine = hits ? (' · HIT vs AC ' + acVal + covNote + peerlessNote) : (' · MISS vs AC ' + acVal + covNote);
     } else {
       hitLine = ' · set Target AC to resolve hit';
       hits = false;
@@ -7650,9 +7662,22 @@ const FEATURE_SECTION = {
     if (gwmDmg) total += 10;
     const rageDmg = classFeatureDamageBonusFor(cb); // Rage Damage: raging barbarian (+2/+3/+4)
     if (rageDmg) total += rageDmg;
+    // Boon of Irresistible Offense (2024): Overwhelming Strike — on a critical
+    // hit you can deal extra damage equal to the ability score this feat
+    // raised, of the attack's damage type. The score lives on the combatant
+    // (cb.overwhelmingStrikeScore) because the tracker cannot tell which of
+    // STR/DEX was raised; without it the log prompts the DM instead.
+    let osDmg = 0;
+    let osNote = '';
+    if (last.isCrit && featHasEffect(cb, 'critDamageBonus')) {
+      const osScore = Number(cb && cb.overwhelmingStrikeScore) || 0;
+      if (osScore > 0) { osDmg = osScore; osNote = ' + ' + osDmg + ' Overwhelming Strike'; }
+      else { osNote = ' (Overwhelming Strike ready — set the raised ability score on the combatant)'; }
+    }
+    total += osDmg;
     const halfBox = !!(document.getElementById('cr-half') && document.getElementById('cr-half').checked);
     const rollHtml = '<div><strong>' + (last.name || 'Attack') + '</strong> · Damage Roll' + (last.isCrit ? ' (CRIT)' : '') + ' · ' + (dmg.expr || expr) + '</div>'
-      + '<div>Damage: <strong>' + total + '</strong> <span class="muted">(' + dmg.detail + ')' + (gwmDmg ? ' + 10 GWM/SS' : '') + (rageDmg ? ' + ' + rageDmg + ' Rage' : '') + '</span></div>';
+      + '<div>Damage: <strong>' + total + '</strong> <span class="muted">(' + dmg.detail + ')' + (gwmDmg ? ' + 10 GWM/SS' : '') + (rageDmg ? ' + ' + rageDmg + ' Rage' : '') + osNote + '</span></div>';
     try { window.__pendingDiceFaces = faces.length ? faces : null; } catch (e) {}
     try { if (typeof publishCombatRollResult === 'function') publishCombatRollResult(rollHtml, cb); } catch (e) {}
     window.__lastCombatRoll = Object.assign({}, last, { damage: total, heal: 0, hit: true, canDamage: true, applied: false });
@@ -7731,7 +7756,7 @@ const FEATURE_SECTION = {
       else target.__saveHalf = false;
       const dmgType = (document.getElementById('cr-dmg-type') || {}).value || '';
       const savedHalf = !!(halfBox && target.__saveHalf);
-      let amt = typeof computeAppliedDamage === 'function' ? computeAppliedDamage(total, target, { half: savedHalf, dmgType: dmgType }) : (savedHalf ? Math.floor(total / 2) : total);
+      let amt = typeof computeAppliedDamage === 'function' ? computeAppliedDamage(total, target, { half: savedHalf, dmgType: dmgType, source: cb }) : (savedHalf ? Math.floor(total / 2) : total);
       let left = amt;
       const temp = Number(target.tempHp) || 0;
       if (temp > 0) {
@@ -7804,7 +7829,7 @@ const FEATURE_SECTION = {
       const dmgType = (document.getElementById('cr-dmg-type') || {}).value || '';
       queuePlayerHalfSaves(pendingPcs, saveAb, saveDc, function(target, success) {
         const amt = typeof computeAppliedDamage === 'function'
-          ? computeAppliedDamage(total, target, { half: !!success, dmgType: dmgType })
+          ? computeAppliedDamage(total, target, { half: !!success, dmgType: dmgType, source: cb })
           : (success ? Math.floor(total / 2) : total);
         if (amt > 0 && typeof applyDamageToCombatant === 'function') {
           // computeAppliedDamage already included half and rage; apply the final number with no second cut
@@ -8072,7 +8097,15 @@ const FEATURE_SECTION = {
     let amt = Math.max(0, Number(baseAmt) || 0);
     const half = !!opts.half;
     if (half) amt = Math.floor(amt / 2);
-    if (targetHasDamageResistance(target, opts.dmgType)) {
+    // Boon of Irresistible Offense (2024): Overcome Defenses — bludgeoning,
+    // piercing, and slashing damage the source deals always ignores the
+    // target's Resistance. Immunity and vulnerability still apply. The weapon
+    // damage-roll paths pass opts.source; spell/AoE paths carry no source yet.
+    const src = opts.source || null;
+    const ri = src ? featEffectFor(src, 'resistIgnore') : null;
+    const ignoreResist = !!(ri && Array.isArray(ri.types) && opts.dmgType &&
+      ri.types.some(t => String(t).toLowerCase() === String(opts.dmgType).toLowerCase()));
+    if (targetHasDamageResistance(target, opts.dmgType) && !ignoreResist) {
       amt = Math.floor(amt / 2);
     }
     // Vulnerability simple tag
@@ -10666,8 +10699,17 @@ const FEATURE_SECTION = {
       let hitLine = '';
       if (!isNaN(acVal)) {
         hits = res.isFumble ? false : (res.isCrit || res.hitTotal >= acVal);
+        // Boon of Combat Prowess (2024): Peerless Aim — a missed attack roll
+        // can hit instead, once per turn; the flag clears at the holder's
+        // next turn start (beginCombatantTurn).
+        let peerlessNote = '';
+        if (!hits && featHasEffect(cb, 'missToHit') && !cb.peerlessAimUsed) {
+          hits = true;
+          cb.peerlessAimUsed = true;
+          peerlessNote = ' (Peerless Aim: miss → hit)';
+        }
         const covNote = tgtCover > 0 ? ` (+${tgtCover} cover)` : '';
-        hitLine = hits ? ` · <strong style="color:#8d8">HIT</strong> vs AC ${acVal}${covNote}` : ` · <strong style="color:#c66">MISS</strong> vs AC ${acVal}${covNote}`;
+        hitLine = hits ? ` · <strong style="color:#8d8">HIT</strong> vs AC ${acVal}${covNote}${peerlessNote}` : ` · <strong style="color:#c66">MISS</strong> vs AC ${acVal}${covNote}`;
       } else {
         hitLine = ' · <span class="muted">set Target AC to resolve hit</span>';
         hits = false;
@@ -10799,12 +10841,23 @@ const FEATURE_SECTION = {
       if (gwmDmg) total += 10;
       const rageDmg = classFeatureDamageBonusFor(cb); // Rage Damage: raging barbarian (+2/+3/+4)
       if (rageDmg) total += rageDmg;
+      // Boon of Irresistible Offense (2024): Overwhelming Strike — extra damage
+      // on a critical hit equal to the ability score the feat raised (stored on
+      // the combatant as cb.overwhelmingStrikeScore; DM prompted when unset).
+      let osDmg = 0;
+      let osNote = '';
+      if (last.isCrit && featHasEffect(cb, 'critDamageBonus')) {
+        const osScore = Number(cb && cb.overwhelmingStrikeScore) || 0;
+        if (osScore > 0) { osDmg = osScore; osNote = ' + ' + osDmg + ' Overwhelming Strike'; }
+        else { osNote = ' (Overwhelming Strike ready — set the raised ability score on the combatant)'; }
+      }
+      total += osDmg;
       // if both, avoid double count: prefer field bonus when expr has no trailing bonus
       const halfBox = !!panel.querySelector('#cr-half')?.checked;
       const previewHalf = halfBox ? Math.floor(total / 2) : total;
       const exprLabel = dmg.expr || expr;
       const rollHtml = `<div><strong>${escapeHtml(last.name || 'Attack')}</strong> · Damage Roll${last.isCrit ? ' (CRIT)' : ''} · ${escapeHtml(String(exprLabel))}</div>
-          <div>Damage: <strong>${total}</strong> <span class="muted">(${escapeHtml(dmg.detail)}${(!exprHasBonus && bonus) ? ((bonus >= 0 ? '+' : '') + bonus) : ''}${gwmDmg ? ' + 10 GWM/SS' : ''}${rageDmg ? ' + ' + rageDmg + ' Rage' : ''})</span>${halfBox ? ' · half preview ' + previewHalf : ''}</div>`;
+          <div>Damage: <strong>${total}</strong> <span class="muted">(${escapeHtml(dmg.detail)}${(!exprHasBonus && bonus) ? ((bonus >= 0 ? '+' : '') + bonus) : ''}${gwmDmg ? ' + 10 GWM/SS' : ''}${rageDmg ? ' + ' + rageDmg + ' Rage' : ''}${osNote})</span>${halfBox ? ' · half preview ' + previewHalf : ''}</div>`;
       // Prefer real die faces for animation (d6/d8/etc.), not a default d20
       try { window.__pendingDiceFaces = faces.length ? faces : null; } catch (e) {}
       showRollHtml(rollHtml); // publishCombatRollResult → playPopupDiceAnimation uses __pendingDiceFaces
@@ -10860,7 +10913,7 @@ const FEATURE_SECTION = {
           toast('Damage rolled — select a target to apply, or click Apply Damage (DM)');
         } else {
           packs.forEach(({ target }) => {
-            let amt = computeAppliedDamage(total, target, { half: halfBox });
+            let amt = computeAppliedDamage(total, target, { half: halfBox, source: cb });
             let left = amt;
             const temp = target.tempHp || 0;
             if (temp > 0) {

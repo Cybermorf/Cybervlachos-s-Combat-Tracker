@@ -14,10 +14,14 @@
 //     seeInvisible {}                           invisibility gives no advantage against you
 //     acBonus      { value, when: 'wearing-armor' }     +1 AC while wearing armor (Defense, 2024)
 //     saveAdv      { ability, when: 'concentration' }   CON-save advantage while concentrating (War Caster)
+//     missToHit    { oncePerTurn: true }        a missed attack roll hits instead (Peerless Aim)
+//     resistIgnore { types: [...] }             listed damage types ignore the target's Resistance (Overcome Defenses)
+//     critDamageBonus { param: '<combatant field>' }    extra crit damage from a stored score (Overwhelming Strike)
 //   DECLARED (registered, not yet auto-applied — see FEAT_MECHANICS_NOTES):
 //     damageReduce, saveBonus, saveNoDamage, damageDiceReroll,
 //     attackAdv, abilityBonus, hpMaxBonus, saveProficiency, skillProficiency,
-//     damageTypeIgnore, attackMod, rerollD20, tempHpGrant, ignoreCover, oa*.
+//     damageTypeIgnore, attackMod, rerollD20, tempHpGrant, ignoreCover, oa*,
+//     d20Adjust, conditionalResistance.
 //
 // feat ids follow the app's slug rules. The 2024 (SRD 5.2.1) feats that collide
 // with 2014-era ids are suffixed '-2024' (alert-2024, grappler-2024, ...) and
@@ -72,6 +76,82 @@ window.FEAT_MECHANICS = {
     edition: '2024',
     effects: [
       { type: 'seeInvisible' }
+    ]
+  },
+
+  // ── Epic Boons (level 19+, SRD 5.2.1) ─────────────────────────────────────
+  // Peerless Aim, Overcome Defenses, and Overwhelming Strike are wired in
+  // app.js; Blink Steps, Improve Fate, Free Casting, Merge with Shadows, and
+  // Shadowy Form are noted or declared — see FEAT_MECHANICS_NOTES for what
+  // each still needs. The shared "Ability Score Increase" benefit is
+  // sheet-level and needs no combat hook.
+  'boon-of-combat-prowess': {
+    edition: '2024',
+    effects: [
+      // Peerless Aim: when you miss with an attack roll you can hit instead,
+      // once per turn. Wired at both attack-resolution sites; the used flag
+      // (cb.peerlessAimUsed) clears at the holder's next turn start.
+      { type: 'missToHit', oncePerTurn: true }
+    ]
+  },
+  'boon-of-irresistible-offense': {
+    edition: '2024',
+    effects: [
+      // Overcome Defenses: bludgeoning, piercing, and slashing damage you
+      // deal always ignores Resistance. Wired in computeAppliedDamage via
+      // opts.source on the weapon damage-roll paths; immunity and
+      // vulnerability still apply.
+      { type: 'resistIgnore', types: ['bludgeoning', 'piercing', 'slashing'] },
+      // Overwhelming Strike: on a critical hit, extra damage equal to the
+      // ability score this feat raised (same type as the attack). The score
+      // is stored per combatant (cb.overwhelmingStrikeScore) because the
+      // tracker cannot tell which of STR/DEX was raised; without it the crit
+      // log prompts the DM instead of guessing.
+      { type: 'critDamageBonus', param: 'overwhelmingStrikeScore' }
+    ]
+  },
+  'boon-of-dimensional-travel': {
+    edition: '2024',
+    effects: [
+      // Blink Steps: immediately after the Attack or Magic action, teleport
+      // up to 30 ft. to an unoccupied space you can see. The tracker has no
+      // position/spatial model — DM-adjudicated, noted at the roll.
+      { type: 'note', text: 'Blink Steps: after the Attack or Magic action, you may teleport up to 30 ft. to an unoccupied space you can see.' }
+    ]
+  },
+  'boon-of-fate': {
+    edition: '2024',
+    effects: [
+      // Improve Fate: after a d20 Test succeeds or fails (you or a creature
+      // within 60 ft.), roll 2d4 and apply it as a bonus or penalty; once
+      // until Initiative or a Short/Long Rest. Needs a post-roll adjust
+      // affordance on every d20 roll (same blocker as Lucky) — declared.
+      { type: 'd20Adjust', dice: '2d4', scope: 'self-or-ally-60-ft', oncePer: 'initiative-or-short-or-long-rest' }
+    ]
+  },
+  'boon-of-spell-recall': {
+    edition: '2024',
+    effects: [
+      // Free Casting: when you cast a spell with a level 1–4 slot, roll 1d4;
+      // on a match with the slot's level the slot isn't expended. This
+      // tracker has no cast flow that consumes slots (they are tracked
+      // manually), so there is nothing to refund automatically — noted.
+      { type: 'note', text: 'Free Casting: when you cast with a level 1–4 slot, roll 1d4 — on a match, the slot is not expended.' }
+    ]
+  },
+  'boon-of-the-night-spirit': {
+    edition: '2024',
+    effects: [
+      // Merge with Shadows: as a Bonus Action in Dim Light or Darkness, give
+      // yourself the Invisible condition; it ends after your next action,
+      // Bonus Action, or Reaction. The engine already has an Invisible
+      // condition — apply it by hand and clear it after the holder's next
+      // action (no auto-hook yet).
+      { type: 'note', text: 'Merge with Shadows: as a Bonus Action in Dim Light/Darkness, gain the Invisible condition; it ends after your next action, Bonus Action, or Reaction.' },
+      // Shadowy Form: in Dim Light or Darkness, Resistance to all damage
+      // except Psychic and Radiant. Needs a per-combatant lighting state
+      // before it can apply automatically — declared.
+      { type: 'conditionalResistance', except: ['psychic', 'radiant'], when: 'dim-light-or-darkness' }
     ]
   },
 
@@ -285,5 +365,11 @@ window.FEAT_MECHANICS_NOTES = {
   'resilient': 'Sheet-level: combat saves already include the proficiency bonus.',
   'skilled': 'Sheet-level: skill proficiencies are descriptive in this tracker.',
   'great-weapon-master': 'Already live via the #cr-gwm checkbox (weapon-dependent, so not feat-driven).',
-  'sharpshooter': 'The −5/+10 toggle is already live via #cr-gwm; cover/long-range ignores need weapon context.'
+  'sharpshooter': 'The −5/+10 toggle is already live via #cr-gwm; cover/long-range ignores need weapon context.',
+  'boon-of-combat-prowess': 'Wired: Peerless Aim converts a missed attack roll into a hit, once per turn. Applied at both attack-resolution sites (player and DM/target paths); cb.peerlessAimUsed resets at the holder\'s turn start in beginCombatantTurn. Fumble misses convert too, per the rules text.',
+  'boon-of-irresistible-offense': 'Wired: Overcome Defenses skips the Resistance halving for bludgeoning/piercing/slashing damage dealt by the holder — computeAppliedDamage via opts.source on the weapon damage-roll paths (immunity and vulnerability still apply). Overwhelming Strike adds cb.overwhelmingStrikeScore as extra damage on critical hits when that field is set; otherwise the crit log prompts the DM. Spell/AoE damage paths (applyDamageToCombatant) carry no source yet.',
+  'boon-of-dimensional-travel': 'Blink Steps is a teleport choice after the Attack or Magic action; the tracker has no position model, so it is noted for DM adjudication rather than applied.',
+  'boon-of-fate': 'Needs a post-roll adjust affordance on every d20 roll (same blocker as Lucky), plus the 60-ft scope check and the Initiative/Short-Rest/Long-Rest reset. Declared as d20Adjust for when that UI lands.',
+  'boon-of-spell-recall': 'Spell slots are tracked manually in this tracker — no cast flow consumes them, so there is nothing to refund automatically. When the DM spends a level 1–4 slot for this caster, roll 1d4; on a match, keep the slot.',
+  'boon-of-the-night-spirit': 'Merge with Shadows: the engine already has an Invisible condition — apply it as a Bonus Action by hand in Dim Light/Darkness and clear it after the holder\'s next action. Shadowy Form needs a per-combatant lighting state (dim light/darkness) before Resistance can apply automatically; until then, the DM adds the resistances by hand.'
 };
