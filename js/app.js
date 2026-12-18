@@ -1115,6 +1115,8 @@
         immunities: '',
         vulnerabilities: '',
         feats: opts.feats || [],
+        inventory: opts.inventory || [],
+        classes: opts.classes || null,
         class: opts.class || '',
         level: opts.level || 1,
         tempHp: 0,
@@ -1301,6 +1303,34 @@
         d1 === 2 && d9 === 3 && d16 === 4 && dOff === 0 && dF === 0,
         'Rage damage barb1 ' + d1 + ' / barb9 ' + d9 + ' / barb16 ' + d16 + ' (want 2/3/4) · ' +
         'not raging ' + dOff + ' (want 0) · raging Fighter ' + dF + ' (want 0)');
+
+      // 12) Fast Movement — barbarian 5+ gains +10 speed unless wearing
+      // Heavy armor (equipped inventory check); exhaustion still halves it.
+      var fmBarb5 = mkSandbox('REG FM5', 'party', { class: 'Barbarian', level: 5 });
+      var fmBarb4 = mkSandbox('REG FM4', 'party', { class: 'Barbarian', level: 4 });
+      var fmBarb5Heavy = mkSandbox('REG FMH', 'party', { class: 'Barbarian', level: 5, inventory: [{ name: 'Plate', category: 'armor', armorType: 'heavy', equipped: true }] });
+      var fmBarb5Light = mkSandbox('REG FML', 'party', { class: 'Barbarian', level: 5, inventory: [{ name: 'Studded Leather', category: 'armor', armorType: 'light', equipped: true }] });
+      var fmFighter5 = mkSandbox('REG FMF', 'party', { class: 'Fighter', level: 5 });
+      var fmExh2 = mkSandbox('REG FME', 'party', { class: 'Barbarian', level: 5, exhLevel: 2 });
+      var sBarb5 = effectiveSpeedFor(fmBarb5);
+      var sBarb4 = effectiveSpeedFor(fmBarb4);
+      var sHeavy = effectiveSpeedFor(fmBarb5Heavy);
+      var sLight = effectiveSpeedFor(fmBarb5Light);
+      var sFighter = effectiveSpeedFor(fmFighter5);
+      var sExh2 = effectiveSpeedFor(fmExh2);
+      add('Fast Movement speed',
+        sBarb5 === 40 && sBarb4 === 30 && sHeavy === 30 && sLight === 40 && sFighter === 30 && sExh2 === 20,
+        'barb5 ' + sBarb5 + ' / barb4 ' + sBarb4 + ' / barb5+heavy ' + sHeavy + ' / barb5+light ' + sLight + ' / fighter5 ' + sFighter + ' / exh2 ' + sExh2 + ' (want 40/30/30/40/30/20)');
+
+      // 13) Multiclass gating — class features use the level in the class,
+      // not the total character level (Barbarian 5 / Fighter 15 raging).
+      var mcRage = mkSandbox('REG MC1', 'party', { level: 20, conditions: 'raging', classes: [{ name: 'Barbarian', level: 5 }, { name: 'Fighter', level: 15 }] });
+      var mcRage16 = mkSandbox('REG MC2', 'party', { level: 35, conditions: 'raging', classes: [{ name: 'Barbarian', level: 16 }, { name: 'Fighter', level: 19 }] });
+      var dMc = classFeatureDamageBonusFor(mcRage);
+      var dMc16 = classFeatureDamageBonusFor(mcRage16);
+      add('Multiclass class-feature gating',
+        dMc === 2 && dMc16 === 4,
+        'Barb5/Fighter15 raging ' + dMc + ' / Barb16/Fighter19 raging ' + dMc16 + ' (want 2/4)');
 
       // Clean up the sessionStorage keys this run created
       try {
@@ -8185,31 +8215,61 @@ const FEATURE_SECTION = {
     return featHasEffect(cb, 'seeInvisible');
   }
 
+  /** Level the combatant has in a named class. Uses the per-class levels
+   *  list (normalizeClassLevels) when present — so multiclass characters
+   *  gate on the right class level — else the flat class+level fields. */
+  function classLevelFor(cb, className) {
+    var cn = String(className || '').toLowerCase();
+    if (!cn) return 0;
+    var list = Array.isArray(cb && cb.classes) ? cb.classes : null;
+    var best = 0;
+    if (list && list.length) {
+      for (var i = 0; i < list.length; i++) {
+        var nm = String((list[i] && list[i].name) || '').toLowerCase();
+        if (!nm) continue;
+        if (nm.indexOf(cn) !== -1 || cn.indexOf(nm) !== -1) best = Math.max(best, Number(list[i].level) || 1);
+      }
+      return best;
+    }
+    var cls = String((cb && cb.class) || '').toLowerCase();
+    if (cls && (cls.indexOf(cn) !== -1 || cn.indexOf(cls) !== -1)) return Math.max(1, Number(cb && cb.level) || 1);
+    return 0;
+  }
+  /** Highest level at which the combatant qualifies for an entry's class
+   *  list (0 when the combatant does not have any of the entry's classes). */
+  function classFeatureMatchLevelFor(cb, entry) {
+    var classes = Array.isArray(entry && entry.classes) ? entry.classes : [];
+    var best = 0;
+    for (var j = 0; j < classes.length; j++) {
+      var lvl = classLevelFor(cb, classes[j]);
+      if (lvl > best) best = lvl;
+    }
+    return best;
+  }
   /** Resolve a class-feature effect for a combatant from
    *  window.CLASS_FEATURE_MECHANICS: the entry class list must loosely
-   *  match the combatant class and the combatant level must be at least
-   *  the entry minLevel. Engine-handled entries are skipped so their
-   *  effects are not double-resolved. */
-  function classFeatureEffectFor(cb, type) {
+   *  match a combatant class and that class's level must be at least the
+   *  entry minLevel. Engine-handled entries are skipped so their effects
+   *  are not double-resolved. Returns { entry, effect, level }. */
+  function classFeatureEntryFor(cb, type) {
     var R = window.CLASS_FEATURE_MECHANICS || {};
-    var cls = String((cb && cb.class) || '').toLowerCase();
-    var lvl = Math.max(1, Number(cb && cb.level) || 1);
     var keys = Object.keys(R);
     for (var i = 0; i < keys.length; i++) {
       var entry = R[keys[i]];
       if (!entry || entry.engineHandled || !Array.isArray(entry.effects)) continue;
-      var clsOk = false;
-      var classes = Array.isArray(entry.classes) ? entry.classes : [];
-      for (var j = 0; j < classes.length; j++) {
-        if (cls.indexOf(String(classes[j]).toLowerCase()) !== -1) { clsOk = true; break; }
-      }
-      if (!clsOk || lvl < (Number(entry.minLevel) || 1)) continue;
+      var lvl = classFeatureMatchLevelFor(cb, entry);
+      if (!lvl || lvl < (Number(entry.minLevel) || 1)) continue;
       for (var k = 0; k < entry.effects.length; k++) {
         var e = entry.effects[k];
-        if (e && e.type === type) return e;
+        if (e && e.type === type) return { entry: entry, effect: e, level: lvl };
       }
     }
     return null;
+  }
+  /** The class-feature effect of a given type for a combatant, or null. */
+  function classFeatureEffectFor(cb, type) {
+    var m = classFeatureEntryFor(cb, type);
+    return m ? m.effect : null;
   }
   /** True when the combatant class/level qualifies for a class-feature effect. */
   function classFeatureHasEffect(cb, type) {
@@ -8217,20 +8277,40 @@ const FEATURE_SECTION = {
   }
   /** Rage Damage: bonus damage while a barbarian is raging. Ladder from the
    *  2024 Barbarian Features table: +2 (levels 1-8), +3 (9-15), +4 (16+).
-   *  The official rule scopes it to Strength attacks; damage rolls do not
-   *  track weapon attribute, so it applies to any damage roll by a raging
-   *  barbarian (the roll label shows it so the DM can adjust). */
+   *  The ladder uses the combatant's Barbarian level, not the total level,
+   *  so multiclass characters get the right bonus. The official rule scopes
+   *  it to Strength attacks; damage rolls do not track weapon attribute, so
+   *  it applies to any damage roll by a raging barbarian (the roll label
+   *  shows it so the DM can adjust). */
   function classFeatureDamageBonusFor(cb) {
     if (typeof isCombatantRaging !== 'function' || !isCombatantRaging(cb)) return 0;
-    var e = classFeatureEffectFor(cb, 'rageDamage');
-    if (!e || !Array.isArray(e.ladder)) return 0;
-    var lvl = Math.max(1, Number(cb && cb.level) || 1);
+    var m = classFeatureEntryFor(cb, 'rageDamage');
+    if (!m || !Array.isArray(m.effect.ladder)) return 0;
     var v = 0;
-    for (var i = 0; i < e.ladder.length; i++) {
-      var r = e.ladder[i];
-      if (lvl >= (Number(r.min) || 0)) v = Math.max(v, Number(r.val) || 0);
+    for (var i = 0; i < m.effect.ladder.length; i++) {
+      var r = m.effect.ladder[i];
+      if (m.level >= (Number(r.min) || 0)) v = Math.max(v, Number(r.val) || 0);
     }
     return v;
+  }
+  /** True when the combatant wears an equipped heavy-armor item. Combatants
+   *  with no inventory data count as unarmoured (the DM can adjust). */
+  function wearingHeavyArmor(cb) {
+    var inv = Array.isArray(cb && cb.inventory) ? cb.inventory : [];
+    for (var i = 0; i < inv.length; i++) {
+      var it = inv[i];
+      if (!it || it.category !== 'armor' || !it.equipped) continue;
+      if (String(it.armorType || '').toLowerCase() === 'heavy') return true;
+    }
+    return false;
+  }
+  /** Flat speed bonus from class features (Fast Movement: +10 ft while not
+   *  wearing Heavy armor). Exhaustion still halves it after. */
+  function classFeatureSpeedBonusFor(cb) {
+    var e = classFeatureEffectFor(cb, 'speedBonus');
+    if (!e) return 0;
+    if (e.requires === 'no-heavy-armor' && wearingHeavyArmor(cb)) return 0;
+    return Number(e.value) || 0;
   }
 
   /** Effective speed after conditions: grappled/restrained/paralyzed/petrified/
@@ -8243,7 +8323,7 @@ const FEATURE_SECTION = {
     // Exhaustion ladder: level 2 halves speed, level 5 reduces it to 0
     const exh = exhaustionLevelFor(cb);
     if (exh >= 5) return 0;
-    let sp = base + featSpeedBonusFor(cb); // Mobile: +10 ft. — exhaustion still halves the total
+    let sp = base + featSpeedBonusFor(cb) + classFeatureSpeedBonusFor(cb); // Mobile / Fast Movement: +10 ft. — exhaustion still halves the total
     if (exh >= 2) sp = Math.floor(sp / 2);
     if (combatantHasCondition(cb, 'blinded')) sp = Math.floor(sp / 2);
     return sp;

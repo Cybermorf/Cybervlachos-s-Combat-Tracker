@@ -129,11 +129,14 @@ the Dungeon Alchemist / Foundry / Roll20 sync stays last.
    feature text.
 3. **Class features — started.** `js/class-features-data.js` mirrors the
    feat registry for class features, resolved from each combatant's class
-   and level. Rage Damage (+2/+3/+4 ladder on both damage rolls) is wired,
-   and Feral Instinct now correctly requires Barbarian 7 (it fired at 5).
-   Remaining: Reckless Attack, Unarmored Defense, Fast Movement, Danger
-   Sense, Weapon Mastery — each waits on an engine hook (armor-worn flag,
-   attack-time choice, save-advantage) noted in the registry.
+   and level — per-class levels when a character is multiclass, so Rage
+   Damage scales with Barbarian levels, not the total. Rage Damage
+   (+2/+3/+4 ladder on both damage rolls) and Fast Movement (+10 speed
+   unless wearing Heavy armor) are wired, and Feral Instinct now
+   correctly requires Barbarian 7 (it fired at 5). Remaining: Reckless
+   Attack, Unarmored Defense, Danger Sense, Weapon Mastery — each waits
+   on an engine hook (attack-time choice, armor-worn flag, save-advantage)
+   noted in the registry.
 4. **Deferred feat hooks.** Damage-dice feats (Great Weapon Fighting, Savage
    Attacker), armor-conditional AC and damage reduction (Defense, Dual
    Wielder, Heavy Armor Master), concentration saves (War Caster), and
@@ -143,10 +146,11 @@ the Dungeon Alchemist / Foundry / Roll20 sync stays last.
    harness with sandbox combatants and asserted outcomes.
 
 - Multiclass characters up to level 60 — a character combining three
-  level-20 classes. The data model must move from a single class+level to
-  per-class levels: features gate on the level in that class (Rage uses,
-  Weapon Mastery count, subclass features), while the proficiency bonus
-  and hit points scale with the total character level past the 20-level
-  table. Builds on the class-features registry above.
+  level-20 classes. Per-class levels already exist (`normalizeClassLevels`,
+  used for spell slots and now for class-feature gating, so Rage Damage
+  and other features read the level in the right class). What remains is
+  the level-60 range itself — class levels and the proficiency bonus
+  table clamp at 40 today — plus hit-point scaling past the epic table
+  and UI for editing per-class levels.
 
 - Live Dungeon Alchemist sync, and two-way import with Foundry VTT or Roll20.

@@ -5,7 +5,8 @@
  * mechanical effects of a class feature, keyed by feature slug, with the
  * class and minimum level that grants it. The engine resolves effects
  * through classFeatureEffectFor(cb, type) in app.js, which matches the
- * combatant class and level against each entry.
+ * combatant's class and level — per-class levels for multiclass
+ * characters — against each entry.
  *
  * Source: SRD 5.2.1 (2024) class tables and feature text (CC-BY-4.0),
  * cross-checked against the 2014 rules where a feature is unchanged.
@@ -57,15 +58,16 @@
     notes: ['Needs attack-time choice plus a target-side advantage flag; not wired yet.']
   };
 
-  // Fast Movement (L5): +10 speed while not wearing Heavy armor. The
-  // speedBonus effect type exists (Mobile uses it); the Heavy-armor gate
-  // needs an armor-worn flag on combatants.
+  // Fast Movement (L5): +10 speed while not wearing Heavy armor. Wired
+  // through classFeatureSpeedBonusFor into effectiveSpeedFor; the
+  // Heavy-armor gate checks equipped inventory items (combatants without
+  // inventory data count as unarmoured).
   R['fast-movement'] = {
     name: 'Fast Movement',
     classes: ['barbarian'],
     minLevel: 5,
     effects: [{ type: 'speedBonus', value: 10, requires: 'no-heavy-armor' }],
-    notes: ['speedBonus effect exists; the requires gate needs an armor-worn flag on combatants.']
+    notes: ['Wired into effectiveSpeedFor; wearingHeavyArmor gates it on equipped heavy armor in the combatant inventory.']
   };
 
   // Feral Instinct (L7): Advantage on initiative rolls. Engine-handled:
