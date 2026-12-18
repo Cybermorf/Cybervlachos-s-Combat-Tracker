@@ -7466,7 +7466,7 @@ const FEATURE_SECTION = {
     const dmgBonusEl = document.getElementById('cr-dmg-bonus');
     const rollHtml = '<div><strong>' + (atkName || 'Attack') + '</strong> · ' + (res.note || '') + '</div>'
       + '<div>To hit: <strong>' + res.formula + '</strong>'
-      + (res.isCrit ? ' · CRIT' : '') + (res.isFumble ? ' · FUMBLE' : '') + hitLine + condNote + '</div>'
+      + (res.isCrit ? ' · CRIT' : '') + (res.isFumble ? ' · FUMBLE' : '') + (res.used === 20 ? ' · NAT 20!' : res.used === 1 ? ' · NAT 1' : '') + hitLine + condNote + '</div>'
       + '<div class="muted">' + (hits ? 'Damage Roll is ready.' : 'Miss — Damage Roll locked.') + (masteryNote ? (' · ' + escapeHtml(masteryNote)) : '') + '</div>';
     try { window.__pendingDiceFaces = (res.faces && res.faces.length) ? res.faces : [{ sides: 20, value: res.used }]; } catch (e) {}
     try { if (typeof publishCombatRollResult === 'function') publishCombatRollResult(rollHtml, cb); } catch (e) {}
@@ -10376,10 +10376,15 @@ const FEATURE_SECTION = {
             <button type="button" class="btn primary" id="cr-roll-btn">Roll Attack</button>
             <button type="button" class="btn secondary" id="cr-roll-dmg" disabled title="Roll damage only after a hit">Damage Roll</button>
             <button type="button" class="btn secondary" id="cr-roll-save">Save DC check</button>
+            <button type="button" class="btn secondary" id="cr-roll-test" title="Ability check or skill check (d20 Test, 2024 SRD)">d20 Test</button>
           </div>
           <div class="field" style="margin-top:0.35rem">
-            <label>Save DC (for save roll)</label>
+            <label>Save DC (for save roll; target number for d20 Test)</label>
             <input type="number" id="cr-dc" value="15" min="1" max="40" />
+          </div>
+          <div class="field" style="margin-top:0.35rem">
+            <label>Skill / ability name (for d20 Test)</label>
+            <input type="text" id="cr-test-name" value="" placeholder="e.g. Perception (Wis)" />
           </div>
           <div id="cr-result" class="combat-roll-result muted small">${cb.lastRollHtml ? cb.lastRollHtml : 'Select an attack and roll.'}</div>
           <div class="combat-apply-row" style="margin-top:0.5rem;display:flex;flex-wrap:wrap;gap:0.35rem;align-items:center">
@@ -10722,7 +10727,7 @@ const FEATURE_SECTION = {
       if (tgtForMods && tgtForMods.vexAdvFrom && String(tgtForMods.vexAdvFrom) === selfKeyB) { tgtForMods.vexAdvFrom = null; }
       const masteryNote = applyWeaponMasteryRider(cb, tgtForMods, weaponMasteryOn(panel), hits, { atkName: atkName, isRanged: isRangedAtk, dmgType: (panel.querySelector('#cr-dmg-type') || document.getElementById('cr-dmg-type') || {}).value });
       const rollHtml = `<div><strong>${escapeHtml(atkName)}</strong> · ${escapeHtml(res.note)}</div>
-          <div>To hit: <strong>${res.formula}</strong>${res.isCrit ? ' · CRIT' : ''}${res.isFumble ? ' · FUMBLE' : ''}${hitLine}${condNote}</div>
+          <div>To hit: <strong>${res.formula}</strong>${res.isCrit ? ' · CRIT' : ''}${res.isFumble ? ' · FUMBLE' : ''}${res.used === 20 ? ' · NAT 20!' : res.used === 1 ? ' · NAT 1' : ''}${hitLine}${condNote}</div>
           <div class="muted">${hits ? 'Damage Roll is ready.' : 'Miss — Damage Roll locked.'}${masteryNote ? (' · ' + escapeHtml(masteryNote)) : ''}</div>`;
       // Adv/dis: animate both d20s; normal: single d20
       try {
@@ -10967,8 +10972,10 @@ const FEATURE_SECTION = {
       const dc = parseInt(panel.querySelector('#cr-dc')?.value, 10) || 15;
       const adv = panel.querySelector('#cr-adv')?.value || 'normal';
       const exhDis = exhaustionRollDis(cb); // exhaustion 3+ → disadvantage on saving throws
-      const r1 = 1 + Math.floor(Math.random() * 20);
-      const r2 = 1 + Math.floor(Math.random() * 20);
+      // Fair dice, same path as attack rolls (rollFairDie when present).
+      const fairDie = () => typeof rollFairDie === 'function' ? rollFairDie(20) : (1 + Math.floor(Math.random() * 20));
+      const r1 = fairDie();
+      const r2 = fairDie();
       let used = r1;
       if (adv === 'adv') used = Math.max(r1, r2);
       else if (adv === 'dis' || exhDis) used = Math.min(r1, r2);
@@ -10977,8 +10984,38 @@ const FEATURE_SECTION = {
       const ok = total >= dc;
       const box = panel.querySelector('#cr-result');
       const disNote = (exhDis && adv !== 'adv') ? ' <span class="muted">(exhaustion: disadvantage)</span>' : '';
-      showRollHtml(`<div>Save: <strong>${used}${bonus ? (bonus >= 0 ? '+' : '') + bonus : ''} = ${total}</strong> vs DC ${dc} → <strong style="color:${ok ? '#8d8' : '#c66'}">${ok ? 'SUCCESS' : 'FAIL'}</strong>${disNote}</div>`);
-      appendLog(`Save ${total} vs DC ${dc}: ${ok ? 'SUCCESS' : 'FAIL'}` + ((exhDis && adv !== 'adv') ? ' (exhaustion: disadvantage)' : ''));
+      const natNote = used === 20 ? ' · <strong style="color:#8d8">NAT 20!</strong>' : (used === 1 ? ' · <strong style="color:#c66">NAT 1</strong>' : '');
+      showRollHtml(`<div>Save: <strong>${used}${bonus ? (bonus >= 0 ? '+' : '') + bonus : ''} = ${total}</strong>${natNote} vs DC ${dc} → <strong style="color:${ok ? '#8d8' : '#c66'}">${ok ? 'SUCCESS' : 'FAIL'}</strong>${disNote}</div>`);
+      appendLog(`Save ${total} vs DC ${dc}: ${ok ? 'SUCCESS' : 'FAIL'}` + ((exhDis && adv !== 'adv') ? ' (exhaustion: disadvantage)' : '') + (used === 20 ? ' (NAT 20)' : used === 1 ? ' (NAT 1)' : ''));
+    });
+
+    // d20 Test (2024 SRD): ability check or skill check — 1d20 + modifier
+    // against an optional target number, with the panel's advantage/disadvantage
+    // select. Natural 20/1 get a callout; nothing auto-applies (a 20 on a test
+    // is not a critical hit).
+    panel.querySelector('#cr-roll-test')?.addEventListener('click', () => {
+      const adv = panel.querySelector('#cr-adv')?.value || 'normal';
+      const bonus = parseInt(panel.querySelector('#cr-hit-bonus')?.value, 10) || 0;
+      const dc = parseInt(panel.querySelector('#cr-dc')?.value, 10) || 0;
+      const name = (panel.querySelector('#cr-test-name')?.value || '').trim() || 'd20 Test';
+      const fairDie = () => typeof rollFairDie === 'function' ? rollFairDie(20) : (1 + Math.floor(Math.random() * 20));
+      const r1 = fairDie();
+      const r2 = fairDie();
+      let used = r1;
+      if (adv === 'adv') used = Math.max(r1, r2);
+      else if (adv === 'dis') used = Math.min(r1, r2);
+      const total = used + bonus;
+      const faces = (adv === 'adv' || adv === 'dis') ? [{ sides: 20, value: r1 }, { sides: 20, value: r2 }] : [{ sides: 20, value: r1 }];
+      const modStr = bonus ? (bonus >= 0 ? '+' : '') + bonus : '';
+      const natNote = used === 20 ? ' · <strong style="color:#8d8">NAT 20!</strong>' : (used === 1 ? ' · <strong style="color:#c66">NAT 1</strong>' : '');
+      const dcNote = dc > 0 ? (total >= dc ? ' → <strong style="color:#8d8">SUCCESS</strong>' : ' → <strong style="color:#c66">FAIL</strong>') : '';
+      const html = `<div><strong>${escapeHtml(name)}</strong> · d20 Test${adv !== 'normal' ? ` (${adv})` : ''}${natNote}</div>`
+        + `<div>Total: <strong>${used}${modStr} = ${total}</strong>${dcNote}</div>`;
+      try { window.__pendingDiceFaces = faces; } catch (e) {}
+      showRollHtml(html);
+      try { cb.lastRollHtml = html; } catch (e) {}
+      appendLog(`${name}: d20 ${used}${modStr} = ${total}` + (dc > 0 ? ` vs DC ${dc} — ${total >= dc ? 'success' : 'fail'}` : '') + (used === 20 ? ' (NAT 20)' : used === 1 ? ' (NAT 1)' : ''));
+      try { appendSharedCombatLog(`${cb.name || 'Combatant'} — ${name}: ${total}${dc > 0 ? ' vs DC ' + dc : ''}`); } catch (e) {}
     });
 
     panel.querySelector('#cd-conditions')?.addEventListener('change', (e) => {
@@ -13868,6 +13905,11 @@ function renderUmbrarians() { /* stripped */ }
     const total = subtotal + mod;
     const modStr = mod === 0 ? '' : (mod > 0 ? ` + ${mod}` : ` − ${Math.abs(mod)}`);
     detail += `${count}d${sides}: [${rolls.join(', ')}]${modStr}`;
+    // d20 callouts: a natural 20 or 1 anywhere in the pool gets flagged.
+    if (sides === 20) {
+      if (rolls.some(v => v === 20)) detail += ' · NAT 20!';
+      else if (rolls.some(v => v === 1)) detail += ' · NAT 1';
+    }
 
     const entry = {
       total,
