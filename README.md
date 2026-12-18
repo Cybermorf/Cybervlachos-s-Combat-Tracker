@@ -134,13 +134,15 @@ the Dungeon Alchemist / Foundry / Roll20 sync stays last.
    Damage scales with Barbarian levels, not the total. Wired so far: Rage
    Damage (+2/+3/+4 ladder on both damage rolls), Fast Movement (+10 speed
    unless wearing Heavy armor), Danger Sense (advantage on Dex saves on
-   both the NPC auto-save and the player save popup), and Unarmored
+   both the NPC auto-save and the player save popup), Unarmored
    Defense (10 + Dex + Con for barbarians, 10 + Dex + Wis for monks —
    raised at both attack-resolution AC sites when the character wears no
-   armor, never below the sheet AC). Feral Instinct now correctly
-   requires Barbarian 7 (it fired at 5). Remaining: Reckless Attack and
-   Weapon Mastery — each waits on an engine hook (attack-time choice,
-   per-weapon tracking) noted in the registry.
+   armor, never below the sheet AC), and Reckless Attack (a "Reckless"
+   checkbox in the combat roll panel grants the barbarian advantage on
+   attack rolls and gives attackers advantage against them until the
+   start of their next turn). Feral Instinct now correctly requires
+   Barbarian 7 (it fired at 5). Remaining: Weapon Mastery — it waits on
+   per-weapon tracking noted in the registry.
 4. **Feat hooks — partial.** Defense (+1 AC while wearing Light, Medium, or
    Heavy armor) and War Caster (advantage on Constitution saves to maintain
    concentration, on all three concentration roll sites) now apply. Still

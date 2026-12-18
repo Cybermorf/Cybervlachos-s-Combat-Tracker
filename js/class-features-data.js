@@ -46,17 +46,18 @@
     notes: ['Wired into both half-save paths; the roll log and popup show "(danger sense: advantage)".']
   };
 
-  // Reckless Attack (L2): Advantage on Strength attack rolls until the start
-  // of the next turn, while attack rolls against the barbarian gain
-  // Advantage during that time. Needs an attack-time choice and a
-  // cross-combatant "reckless" flag that clears at the start of the
-  // barbarian next turn.
+  // Reckless Attack (L2): advantage on the barbarian's attack rolls until the
+  // start of their next turn, while attack rolls against them gain advantage
+  // during that time. Wired via a "Reckless" checkbox in the combat roll panel
+  // (the attack-time choice) plus a cross-combatant recklessActive flag that
+  // getAttackModifiers reads for the target side and beginCombatantTurn clears
+  // at the start of the barbarian's next turn.
   R['reckless-attack'] = {
     name: 'Reckless Attack',
     classes: ['barbarian'],
     minLevel: 2,
     effects: [{ type: 'attackAdv', ability: 'str', grantsTargetAdv: true }],
-    notes: ['Needs attack-time choice plus a target-side advantage flag; not wired yet.']
+    notes: ['Wired: the panel checkbox gates the attacker side (barbarian 2+ only, via classFeatureHasEffect); the target side resolves through getAttackModifiers ("target reckless"). The Strength-only scope is player-managed since attack rolls do not track weapon attribute — the roll label shows "(reckless: advantage)".']
   };
 
   // Fast Movement (L5): +10 speed while not wearing Heavy armor. Wired

@@ -1385,6 +1385,19 @@
         'defense armored ' + defAC + '/none ' + defNoAC + '/unequipped ' + defUnarmAC + '/dual-wielder ' + defDualAC + ' (want 16/15/15/15) · ' +
         'war caster con ' + wcYes + '/alert ' + wcNo + '/barb ' + wcBarb + ' (want true/false/true) · danger sense still dex ' + dsBarb + ' (want true)');
 
+      // 16) Reckless Attack (Barbarian 2): attack-time advantage gate + target-side advantage
+      var raBarb2 = classFeatureHasEffect(mkSandbox('RA Barb2', 'party', { class: 'barbarian', level: 2 }), 'attackAdv');
+      var raBarb1 = classFeatureHasEffect(mkSandbox('RA Barb1', 'party', { class: 'barbarian', level: 1 }), 'attackAdv');
+      var raFighter = classFeatureHasEffect(mkSandbox('RA Fighter', 'party', { class: 'fighter', level: 5 }), 'attackAdv');
+      var raMulti = classFeatureHasEffect(mkSandbox('RA Multi', 'party', { classes: [{ name: 'fighter', level: 5 }, { name: 'barbarian', level: 2 }], level: 7 }), 'attackAdv');
+      var raTargetAdv = getAttackModifiers(mkSandbox('RA Atk', 'party', { dex: 16 }), mkSandbox('RA Tgt', 'party', { recklessActive: true }), {}).adv;
+      var raCleanAdv = getAttackModifiers(mkSandbox('RA Atk2', 'party', { dex: 16 }), mkSandbox('RA Tgt2', 'party', {}), {}).adv;
+      add('Reckless Attack',
+        raBarb2 === true && raBarb1 === false && raFighter === false && raMulti === true &&
+        raTargetAdv === true && raCleanAdv === false,
+        'barb2 ' + raBarb2 + '/barb1 ' + raBarb1 + '/fighter ' + raFighter + '/multiclass ' + raMulti + ' (want true/false/false/true) · ' +
+        'reckless target adv ' + raTargetAdv + '/clean ' + raCleanAdv + ' (want true/false)');
+
       // Clean up the sessionStorage keys this run created
       try {
         var regKeys = [];
@@ -3535,6 +3548,9 @@ function beginCombatantTurn(cb, ch) {
     cb.attacksUsed = 0;
     cb.moveUsed = 0;
     cb.actionsUsed = 0;
+    // Reckless Attack ends at the start of the barbarian's next turn: attacks
+    // against them no longer draw advantage once their turn resumes.
+    cb.recklessActive = false;
     // Tick down timed conditions like "Poisoned (2)" → "Poisoned (1)"
     try {
       if (cb.conditions && typeof cb.conditions === 'string') {
@@ -7347,15 +7363,19 @@ const FEATURE_SECTION = {
     const manualDis = adv === 'dis';
     const condAdv = !!(condMods && condMods.adv);
     const condDis = !!(condMods && condMods.dis);
+    // Reckless Attack (Barbarian 2): checking Reckless — or a reckless flag
+    // already committed this turn — grants advantage on attack rolls until the
+    // start of the barbarian's next turn.
+    const recklessAdv = (recklessAttackOn(panel) || cb.recklessActive) && classFeatureHasEffect(cb, 'attackAdv');
     // 5e: advantage and disadvantage cancel — both present means a normal roll
-    const finalAdv = (manualAdv || condAdv) && !(manualDis || condDis);
-    const finalDis = (manualDis || condDis) && !(manualAdv || condAdv);
+    const finalAdv = (manualAdv || condAdv || recklessAdv) && !(manualDis || condDis);
+    const finalDis = (manualDis || condDis) && !(manualAdv || condAdv || recklessAdv);
     const attackMode = finalAdv ? 'adv' : (finalDis ? 'dis' : 'normal');
     const blessD = blessDieRoll(cb);
     const forceCritFinal = forceCrit || (!isRangedAtk && !!tgtForMods && (combatantHasCondition(tgtForMods, 'paralyzed') || combatantHasCondition(tgtForMods, 'unconscious')));
     const condNote = ((condMods && condMods.notes && condMods.notes.length)
       ? (' (' + condMods.notes.join('; ') + (blessD ? '; bless +' + blessD : '') + ')')
-      : (blessD ? (' (bless +' + blessD + ')') : '')) + (gwmOn ? ' (GWM/SS −5 to hit, +10 damage)' : '') + (featBonus ? ' (feat: +' + featBonus + ' to hit)' : '');
+      : (blessD ? (' (bless +' + blessD + ')') : '')) + (gwmOn ? ' (GWM/SS −5 to hit, +10 damage)' : '') + (featBonus ? ' (feat: +' + featBonus + ' to hit)' : '') + (recklessAdv ? ' (reckless: advantage)' : '');
     const res = rollCombatAttack({
       adv: attackMode,
       toHit: toHit,
@@ -7365,6 +7385,9 @@ const FEATURE_SECTION = {
       forceCrit: forceCritFinal,
       attackOnly: true
     });
+    // Reckless Attack commitment: while this barbarian attacks recklessly,
+    // attack rolls against them have advantage until the start of their next turn.
+    if (recklessAdv) { cb.recklessActive = true; }
     // Making an attack reveals your position — the hiding condition ends
     if (combatantHasCondition(cb, 'hiding')) { try { removeCondition(cb, 'hiding'); } catch (e) {} }
     let acVal = parseInt((document.getElementById('cr-ac') || {}).value, 10);
@@ -8166,6 +8189,9 @@ const FEATURE_SECTION = {
     }
     // A creature attacking a surprised target rolls with advantage (PHB surprise)
     if (target && target.surprised) { adv = true; notes.push('target surprised'); }
+    // Reckless Attack (Barbarian 2): while the target attacks recklessly, attack
+    // rolls against them have advantage until the start of their next turn.
+    if (target && target.recklessActive) { adv = true; notes.push('target reckless'); }
     if (combatantHasCondition(target, 'prone')) {
       if (opts.ranged) { dis = true; notes.push('prone vs ranged'); }
       else { adv = true; notes.push('prone vs melee'); }
@@ -8203,6 +8229,13 @@ const FEATURE_SECTION = {
   /** Great Weapon Master / Sharpshooter option checked in the combat roll panel? */
   function gwmSharpshooterOn(panel) {
     const el = (panel && panel.querySelector && panel.querySelector('#cr-gwm')) || document.getElementById('cr-gwm');
+    return !!(el && el.checked);
+  }
+  /** Reckless Attack committed in the combat roll panel? (Barbarian 2 choice,
+   *  made on the first attack of the turn; the advantage lasts until the start
+   *  of the barbarian's next turn.) */
+  function recklessAttackOn(panel) {
+    const el = (panel && panel.querySelector && panel.querySelector('#cr-reckless')) || document.getElementById('cr-reckless');
     return !!(el && el.checked);
   }
 
@@ -10174,6 +10207,7 @@ const FEATURE_SECTION = {
             <button type="button" class="btn secondary btn-tiny" id="cr-copy-roll">Copy</button>
             <label class="checkbox-row" style="margin:0"><input type="checkbox" id="cr-force-crit" /> Force crit</label>
             <label class="checkbox-row" style="margin:0" title="Great Weapon Master / Sharpshooter: −5 to attack rolls, +10 damage on a hit"><input type="checkbox" id="cr-gwm" /> GWM/SS −5/+10</label>
+            <label class="checkbox-row" style="margin:0" title="Reckless Attack (Barbarian 2): advantage on your attack rolls until the start of your next turn — but attack rolls against you have advantage during that time"><input type="checkbox" id="cr-reckless" /> Reckless</label>
           </div>
           <div class="detail-block" style="margin-top:0.75rem">
             <div class="detail-label">Combat Log</div>
@@ -10422,15 +10456,19 @@ const FEATURE_SECTION = {
       const manualDis = advNow === 'dis';
       const condAdv = !!(condMods && condMods.adv);
       const condDis = !!(condMods && condMods.dis);
+      // Reckless Attack (Barbarian 2): checking Reckless — or a reckless flag
+      // already committed this turn — grants advantage on attack rolls until the
+      // start of the barbarian's next turn.
+      const recklessAdv = (recklessAttackOn(panel) || cb.recklessActive) && classFeatureHasEffect(cb, 'attackAdv');
       // 5e: advantage and disadvantage cancel — both present means a normal roll
-      const finalAdv = (manualAdv || condAdv) && !(manualDis || condDis);
-      const finalDis = (manualDis || condDis) && !(manualAdv || condAdv);
+      const finalAdv = (manualAdv || condAdv || recklessAdv) && !(manualDis || condDis);
+      const finalDis = (manualDis || condDis) && !(manualAdv || condAdv || recklessAdv);
       const attackMode = finalAdv ? 'adv' : (finalDis ? 'dis' : 'normal');
       const blessD = blessDieRoll(cb);
       const forceCritFinal = forceCrit || (!isRangedAtk && !!tgtForMods && (combatantHasCondition(tgtForMods, 'paralyzed') || combatantHasCondition(tgtForMods, 'unconscious')));
       const condNote = ((condMods && condMods.notes && condMods.notes.length)
         ? (' (' + condMods.notes.join('; ') + (blessD ? '; bless +' + blessD : '') + ')')
-        : (blessD ? (' (bless +' + blessD + ')') : '')) + (gwmOn ? ' (GWM/SS −5 to hit, +10 damage)' : '') + (featBonus ? ' (feat: +' + featBonus + ' to hit)' : '');
+        : (blessD ? (' (bless +' + blessD + ')') : '')) + (gwmOn ? ' (GWM/SS −5 to hit, +10 damage)' : '') + (featBonus ? ' (feat: +' + featBonus + ' to hit)' : '') + (recklessAdv ? ' (reckless: advantage)' : '');
       const res = rollCombatAttack({
         adv: attackMode,
         toHit: toHitLive,
@@ -10440,6 +10478,9 @@ const FEATURE_SECTION = {
         forceCrit: forceCritFinal,
         attackOnly: true
       });
+      // Reckless Attack commitment: attacks against this barbarian gain
+      // advantage until the start of their next turn.
+      if (recklessAdv) { cb.recklessActive = true; }
       // Making an attack reveals your position — the hiding condition ends
       if (combatantHasCondition(cb, 'hiding')) { try { removeCondition(cb, 'hiding'); } catch (e) {} }
       // Prefer selected target AC if present
