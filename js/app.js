@@ -1359,6 +1359,32 @@
         'barb AC ' + acUd + '/' + acUdHi + '/armored ' + acUdArm + ' · monk ' + acUdMonk + ' · fighter ' + acUdFighter + ' · default-stats ' + acUdDef + ' (want 16/16/15/15/18/13) · ' +
         'danger sense dex ' + dsBarb2 + '/str ' + dsBarb2Str + '/barb1 ' + dsBarb1 + '/fighter ' + dsFighter + ' (want true/false/false/false)');
 
+      // 15) Defense feat (+1 AC while wearing armor) + War Caster (con-save advantage)
+      var defArmor = mkSandbox('Def Armor', 'DM', { feats: ['defense'], inventory: [
+        { name: 'Chain Mail', category: 'armor', equipped: true }
+      ], ac: 15, dex: 14 });
+      var defNone = mkSandbox('Def None', 'DM', { feats: ['defense'], ac: 15, dex: 14 });
+      var defUnarm = mkSandbox('Def Unarm', 'DM', { feats: ['defense'], inventory: [
+        { name: 'Leather', category: 'armor', equipped: false }
+      ], ac: 15, dex: 14 });
+      var defDual = mkSandbox('Def Dual', 'DM', { feats: ['dual-wielder'], inventory: [
+        { name: 'Shortsword', category: 'weapon', equipped: true },
+        { name: 'Chain Mail', category: 'armor', equipped: true }
+      ], ac: 15 });
+      var defAC = Number(effectiveACFor(defArmor));
+      var defNoAC = Number(effectiveACFor(defNone));
+      var defUnarmAC = Number(effectiveACFor(defUnarm));
+      var defDualAC = Number(effectiveACFor(defDual));
+      var wcYes = featConSaveAdvFor(mkSandbox('WC Yes', 'DM', { feats: ['war-caster'], con: 14 })) === true;
+      var wcNo = featConSaveAdvFor(mkSandbox('WC No', 'DM', { feats: ['alert'], con: 14 })) === false;
+      var wcBarb = featConSaveAdvFor(mkSandbox('WC Barb', 'DM', { class: 'barbarian', level: 5, feats: ['war-caster'], con: 14, dex: 16 })) === true;
+      var dsBarb = classFeatureSaveAdvFor(mkSandbox('DS Barb', 'DM', { class: 'barbarian', level: 5, feats: ['war-caster'], con: 14, dex: 16 }), 'dex') === true;
+      add('Defense feat + War Caster gating',
+        defAC === 16 && defNoAC === 15 && defUnarmAC === 15 && defDualAC === 15 &&
+        wcYes === true && wcNo === false && wcBarb === true && dsBarb === true,
+        'defense armored ' + defAC + '/none ' + defNoAC + '/unequipped ' + defUnarmAC + '/dual-wielder ' + defDualAC + ' (want 16/15/15/15) · ' +
+        'war caster con ' + wcYes + '/alert ' + wcNo + '/barb ' + wcBarb + ' (want true/false/true) · danger sense still dex ' + dsBarb + ' (want true)');
+
       // Clean up the sessionStorage keys this run created
       try {
         var regKeys = [];
@@ -8247,6 +8273,24 @@ const FEATURE_SECTION = {
   function seesInvisible(cb) {
     return featHasEffect(cb, 'seeInvisible');
   }
+  /** Defense feat (2024): +1 AC while wearing Light, Medium, or Heavy armor.
+   *  Gated on the combatant's inventory: equipped armor items trigger it;
+   *  combatants with no inventory data get nothing (conservative — the DM
+   *  can adjust). Dual Wielder's acBonus is a different `when` context and
+   *  is not applied here. */
+  function featDefenseBonusFor(cb) {
+    const e = featEffectFor(cb, 'acBonus', 'wearing-armor');
+    if (!e || !wearingAnyArmor(cb)) return 0;
+    return Math.max(0, Number(e.value) || 1);
+  }
+  /** War Caster: advantage on Constitution saves made to maintain
+   *  concentration. The concentration paths only call this for combatants
+   *  that are concentrating, so the effect's `when` context is always met. */
+  function featConSaveAdvFor(cb) {
+    const e = featEffectFor(cb, 'saveAdv', 'concentration');
+    if (!e) return false;
+    return String(e.ability || '').toLowerCase() === 'con';
+  }
 
   /** Level the combatant has in a named class. Uses the per-class levels
    *  list (normalizeClassLevels) when present — so multiclass characters
@@ -8363,13 +8407,17 @@ const FEATURE_SECTION = {
     }
     return false;
   }
-  /** Unarmored Defense AC (barbarian: 10 + Dex + Con, shield allowed;
-   *  monk: 10 + Dex + Wis). Applies only when the combatant qualifies,
-   *  wears no equipped armor, and has real ability scores (any relevant
-   *  score above 10); otherwise the sheet AC stands. The result never goes
-   *  below the sheet AC, so a DM-entered value always wins. */
+  /** Effective AC for attack resolution. Raises the sheet AC by the Defense
+   *  feat (+1 while wearing Light, Medium, or Heavy armor — 2024 text), or
+   *  by Unarmored Defense (barbarian: 10 + Dex + Con, shield allowed;
+   *  monk: 10 + Dex + Wis) when the combatant qualifies, wears no equipped
+   *  armor, and has real ability scores (any relevant score above 10).
+   *  The unarmored formula never goes below the sheet AC, so a DM-entered
+   *  value always wins. */
   function effectiveACFor(cb) {
     var sheet = Number(cb && cb.ac) || 0;
+    var defBonus = featDefenseBonusFor(cb); // Defense: +1 AC while wearing armor
+    if (sheet > 0 && defBonus > 0) return sheet + defBonus;
     var m = classFeatureEntryFor(cb, 'baseAc');
     if (!m || !m.effect || !m.effect.formula) return sheet;
     if (wearingAnyArmor(cb)) return sheet; // armored: the sheet AC is armor-based
@@ -8708,7 +8756,7 @@ const FEATURE_SECTION = {
     overlay.innerHTML = '<div class="con-check-card con-check-player">'
       + '<div class="con-check-title">Concentration Check</div>'
       + '<p><strong>' + (cb.name || 'You') + '</strong> — Constitution save</p>'
-      + '<p class="con-check-dc">DC <strong>' + dc + '</strong> · CON ' + (conMod >= 0 ? '+' : '') + conMod + '</p>'
+      + '<p class="con-check-dc">DC <strong>' + dc + '</strong> · CON ' + (conMod >= 0 ? '+' : '') + conMod + (featConSaveAdvFor(cb) ? ' · war caster (adv)' : '') + '</p>'
       + '<button type="button" class="con-d20-btn" id="con-d20-roll">d20</button>'
       + '<p class="muted small" id="con-d20-hint">Press the die to roll</p>'
       + '<div class="con-check-result" id="con-check-result" hidden></div></div>';
@@ -8726,7 +8774,8 @@ const FEATURE_SECTION = {
         ticks++;
         if (ticks < 12) return;
         clearInterval(spin);
-        var r1 = 1 + Math.floor(Math.random() * 20);
+        var advCon = featConSaveAdvFor(cb); // War Caster: advantage on CON saves to maintain concentration
+        var r1 = rollD20WithAdv(advCon, false).used;
         var total = r1 + conMod;
         dieBtn.textContent = String(r1);
         dieBtn.classList.remove('spinning');
@@ -8735,7 +8784,7 @@ const FEATURE_SECTION = {
         var res = overlay.querySelector('#con-check-result');
         if (res) {
           res.hidden = false;
-          res.innerHTML = '<strong>' + total + '</strong> vs DC ' + dc + ' — <span style="color:' + (ok ? '#8d8' : '#c66') + '">' + (ok ? 'SUCCESS' : 'FAILED') + '</span>';
+          res.innerHTML = '<strong>' + total + '</strong> vs DC ' + dc + (advCon ? ' (war caster: advantage)' : '') + ' — <span style="color:' + (ok ? '#8d8' : '#c66') + '">' + (ok ? 'SUCCESS' : 'FAILED') + '</span>';
         }
         setTimeout(function() {
           resolveConcentrationResult(cb, dc, total, { skipLegendary: true });
@@ -8847,9 +8896,10 @@ const FEATURE_SECTION = {
       // Enemy/NPC damaged by player: MUST resolve here (DM never sees the damage event)
       // Auto-roll; on fail with LR, auto-spend LR and log (DM sees via sync)
       var conModP = combatantConMod(target);
-      var rP = 1 + Math.floor(Math.random() * 20);
+      var advConP = featConSaveAdvFor(target); // War Caster: advantage on CON saves to maintain concentration
+      var rP = rollD20WithAdv(advConP, false).used;
       var totalP = rP + conModP;
-      conLog((target.name || 'NPC') + ' rolls concentration: d20 (' + rP + ') + CON ' + (conModP >= 0 ? '+' : '') + conModP + ' = ' + totalP + ' vs DC ' + dc, target);
+      conLog((target.name || 'NPC') + ' rolls concentration: d20 (' + rP + ')' + (advConP ? ' (war caster: advantage)' : '') + ' + CON ' + (conModP >= 0 ? '+' : '') + conModP + ' = ' + totalP + ' vs DC ' + dc, target);
       var okP = totalP >= dc;
       if (okP) {
         conLog((target.name || 'NPC') + ' concentration save: ' + totalP + ' vs DC ' + dc + ' — SUCCESS (held)', target);
@@ -8897,9 +8947,10 @@ const FEATURE_SECTION = {
 
     // DM window: NPC / villain auto-roll (+ LR prompt on fail)
     var conMod = combatantConMod(target);
-    var r1 = 1 + Math.floor(Math.random() * 20);
+    var advCon = featConSaveAdvFor(target); // War Caster: advantage on CON saves to maintain concentration
+    var r1 = rollD20WithAdv(advCon, false).used;
     var total = r1 + conMod;
-    conLog((target.name || 'NPC') + ' rolls concentration: d20 (' + r1 + ') + CON ' + (conMod >= 0 ? '+' : '') + conMod + ' = ' + total + ' vs DC ' + dc, target);
+    conLog((target.name || 'NPC') + ' rolls concentration: d20 (' + r1 + ')' + (advCon ? ' (war caster: advantage)' : '') + ' + CON ' + (conMod >= 0 ? '+' : '') + conMod + ' = ' + total + ' vs DC ' + dc, target);
     resolveConcentrationResult(target, dc, total);
   }
   if (!window.__conCheckListener) {

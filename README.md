@@ -121,8 +121,9 @@ the Dungeon Alchemist / Foundry / Roll20 sync stays last.
 
 1. **Framework — done.** `js/feats-data.js` declares each feat's mechanical
    effects and the engine resolves them: initiative bonus and surprise
-   immunity, ranged attack bonus, speed bonus, and see-invisible apply
-   automatically.
+   immunity, ranged attack bonus, speed bonus, see-invisible, +1 AC while
+   wearing armor (Defense, 2024), and advantage on Constitution saves to
+   maintain concentration (War Caster) all apply automatically.
 2. **Official data — done.** The 17 SRD 5.2.1 (2024) feats are merged into
    the library with 2024/2014 collision handling, and
    `data/srd-5.2.1-classes.json` records all 12 classes with level-gated
@@ -140,11 +141,13 @@ the Dungeon Alchemist / Foundry / Roll20 sync stays last.
    requires Barbarian 7 (it fired at 5). Remaining: Reckless Attack and
    Weapon Mastery — each waits on an engine hook (attack-time choice,
    per-weapon tracking) noted in the registry.
-4. **Deferred feat hooks.** Damage-dice feats (Great Weapon Fighting, Savage
-   Attacker), armor-conditional AC and damage reduction (Defense, Dual
-   Wielder, Heavy Armor Master), concentration saves (War Caster), and
-   reaction/economy feats (Sentinel, Polearm Master, Charger) — each needs
-   the engine hook listed in the registry notes.
+4. **Feat hooks — partial.** Defense (+1 AC while wearing Light, Medium, or
+   Heavy armor) and War Caster (advantage on Constitution saves to maintain
+   concentration, on all three concentration roll sites) now apply. Still
+   deferred: damage-dice feats (Great Weapon Fighting, Savage Attacker),
+   the remaining armor-conditional hooks (Dual Wielder, Heavy Armor
+   Master), and reaction/economy feats (Sentinel, Polearm Master, Charger)
+   — each needs the engine hook listed in the registry notes.
 5. **Regression coverage.** Each batch extends the in-page regression
    harness with sandbox combatants and asserted outcomes.
 

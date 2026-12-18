@@ -12,8 +12,10 @@
 //     attackBonus  { value, ranged?, melee? }   attack-roll bonus, context-gated
 //     speedBonus   { value }                    flat speed bonus (exhaustion still halves it)
 //     seeInvisible {}                           invisibility gives no advantage against you
+//     acBonus      { value, when: 'wearing-armor' }     +1 AC while wearing armor (Defense, 2024)
+//     saveAdv      { ability, when: 'concentration' }   CON-save advantage while concentrating (War Caster)
 //   DECLARED (registered, not yet auto-applied — see FEAT_MECHANICS_NOTES):
-//     acBonus, damageReduce, saveAdv, saveBonus, saveNoDamage, damageDiceReroll,
+//     damageReduce, saveBonus, saveNoDamage, damageDiceReroll,
 //     attackAdv, abilityBonus, hpMaxBonus, saveProficiency, skillProficiency,
 //     damageTypeIgnore, attackMod, rerollD20, tempHpGrant, ignoreCover, oa*.
 //
@@ -73,7 +75,7 @@ window.FEAT_MECHANICS = {
     ]
   },
 
-  // ── Declared: AC (needs armor / dual-wield state on combatants) ───────────
+  // ── AC bonuses: Defense wired (wearing-armor state); Dual Wielder declared ──
   'defense': {
     edition: '2024',
     effects: [
@@ -102,12 +104,13 @@ window.FEAT_MECHANICS = {
     ]
   },
 
-  // ── Declared: saving throws ───────────────────────────────────────────────
+  // ── Saving throws: War Caster wired (concentration); others declared ───────
   'war-caster': {
     edition: '2014',
     effects: [
-      // Needs a concentration-save roll path (resolveConcentrationResult
-      // currently consumes DM-supplied rolls).
+      // Wired: advantage on CON saves to maintain concentration, applied at
+      // all three concentration roll sites (player popup + both NPC
+      // auto-rolls in concentrationCheck).
       { type: 'saveAdv', ability: 'con', when: 'concentration' }
     ]
   },
@@ -261,11 +264,11 @@ window.FEAT_MECHANICS = {
 // What each declared-but-unwired effect needs before the engine can apply it.
 // featMechanicsFor() resolves these entries today; the hooks come in follow-ups.
 window.FEAT_MECHANICS_NOTES = {
-  'defense': 'Needs an armor-state flag on combatants (cb.wearingArmor) before the +1 AC can be applied.',
+  'defense': 'Wired: +1 AC while wearing Light, Medium, or Heavy armor (official 2024 text; the 2014 rule was "not wearing heavy armor"). Applied in effectiveACFor via featDefenseBonusFor + wearingAnyArmor; combatants with no inventory data get nothing.',
   'dual-wielder': 'Needs a dual-wielding flag (cb.dualWielding) before the +1 AC can be applied.',
   'heavy-armor-master': 'Needs an armor flag plus a damage-type hook in applyDamageTypeModifiers.',
   'elemental-adept': 'Needs the chosen damage type stored per combatant (cb.meta.elementalAdeptType).',
-  'war-caster': 'Needs a concentration-save roll path; resolveConcentrationResult currently consumes DM-supplied rolls.',
+  'war-caster': 'Wired: advantage on Constitution saves to maintain concentration. Applied at all three concentration roll sites (player popup, player-window NPC auto-roll, DM NPC auto-roll) via featConSaveAdvFor; the roll log and popup label it.',
   'shield-master': 'Needs a shield flag; the bonus-action shove and reaction no-damage need economy hooks.',
   'great-weapon-fighting': 'Damage rolls do not know the weapon in hand yet; the 1s/2s→3s remap needs weapon context at the damage site.',
   'savage-attacker': 'Needs a per-die damage UI (reroll-one-die affordance); faces are rolled in bulk today.',
