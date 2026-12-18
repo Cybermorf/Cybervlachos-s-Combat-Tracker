@@ -2354,8 +2354,9 @@ function requestMapVideoFromPeers() {
   }
 
   function profBonusForLevel(level) {
-    const lv = clamp(parseInt(level, 10) || 1, 1, 20);
-    return 2 + Math.floor((lv - 1) / 4);
+    // Epic-aware: defer to the total-level table so combat calcs agree with
+    // profBonusForTotalLevel across the level 1–60 range (was capped at +6).
+    return profBonusForTotalLevel(level);
   }
 
 
@@ -2492,7 +2493,7 @@ function requestMapVideoFromPeers() {
 
   // ─── Class resource pools (Ki, Lunar Charges, Rage, Channel Divinity, etc.) ─
   function lunarChargesMax(mgLevel) {
-    const L = clamp(Number(mgLevel) || 0, 0, 40);
+    const L = clamp(Number(mgLevel) || 0, 0, 60);
     if (L < 2) return 0;
     if (L < 5) return 2;
     if (L < 9) return 3;
@@ -2520,7 +2521,7 @@ function requestMapVideoFromPeers() {
 
     list.forEach(c => {
       const name = c.name;
-      const lvl = clamp(Number(c.level) || 1, 1, 40);
+      const lvl = clamp(Number(c.level) || 1, 1, 60);
       const sub = (c.subclass || '').toLowerCase();
 
       // Monk
@@ -4793,7 +4794,7 @@ function beginCombatantTurn(cb, ch) {
       type: ch.type || (ch.player === 'NPC' ? 'ally' : 'pc'),
       class: ch.class || '',
       subclass: ch.subclass || '',
-      level: clamp(Number(ch.level) || 1, 1, 40),
+      level: clamp(Number(ch.level) || 1, 1, 60),
       race: ch.race || '',
       background: ch.background || '',
       world: ch.world || '',
@@ -6216,26 +6217,26 @@ function beginCombatantTurn(cb, ch) {
   function normalizeClassLevels(ch) {
     let list = Array.isArray(ch.classes) ? ch.classes.map(c => ({
       name: String(c.name || c.class || '').trim(),
-      level: clamp(parseInt(c.level, 10) || 1, 1, 40),
+      level: clamp(parseInt(c.level, 10) || 1, 1, 60),
       subclass: String(c.subclass || '').trim()
     })).filter(c => c.name) : [];
     if (!list.length && ch.class) {
-      list = [{ name: ch.class, level: clamp(parseInt(ch.level, 10) || 1, 1, 40), subclass: ch.subclass || '' }];
+      list = [{ name: ch.class, level: clamp(parseInt(ch.level, 10) || 1, 1, 60), subclass: ch.subclass || '' }];
     }
     if (!list.length) list = [{ name: '', level: 1, subclass: '' }];
     return list;
   }
 
   function totalCharacterLevel(ch) {
-    return normalizeClassLevels(ch).reduce((s, c) => s + (c.level || 0), 0) || clamp(parseInt(ch.level, 10) || 1, 1, 40);
+    return normalizeClassLevels(ch).reduce((s, c) => s + (c.level || 0), 0) || clamp(parseInt(ch.level, 10) || 1, 1, 60);
   }
 
   function profBonusForTotalLevel(level) {
-    const lvl = clamp(Number(level) || 1, 1, 40);
+    const lvl = clamp(Number(level) || 1, 1, 60);
     if (window.PHB_PROF_BY_LEVEL && window.PHB_PROF_BY_LEVEL[Math.min(lvl, 20)]) {
       if (lvl <= 20) return window.PHB_PROF_BY_LEVEL[lvl] || 2;
     }
-    // PHB progression, extended for epic (DM optional)
+    // PHB progression, extended for epic (DM optional) through the level-60 range
     if (lvl <= 4) return 2;
     if (lvl <= 8) return 3;
     if (lvl <= 12) return 4;
@@ -6244,7 +6245,9 @@ function beginCombatantTurn(cb, ch) {
     if (lvl <= 24) return 7;
     if (lvl <= 28) return 8;
     if (lvl <= 32) return 9;
-    return 10;
+    if (lvl <= 40) return 10;
+    if (lvl <= 48) return 11;
+    return 12; // 49–60 epic cap (DM optional)
   }
 
   /** Multiclass caster level for the combined spell slot table (PHB). */
