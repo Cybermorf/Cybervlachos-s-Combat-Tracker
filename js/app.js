@@ -3551,6 +3551,21 @@ function beginCombatantTurn(cb, ch) {
     // Reckless Attack ends at the start of the barbarian's next turn: attacks
     // against them no longer draw advantage once their turn resumes.
     cb.recklessActive = false;
+    // Weapon Mastery riders wielded by this combatant expire at the start of
+    // its next turn: Sap's Disadvantage and Slow's −10 ft. clear here. (Vex is
+    // consumed when the wielder attacks the creature, not swept.)
+    try {
+      const cSweep = typeof getActive === 'function' ? getActive() : null;
+      const combatSweep = cSweep && typeof getCombat === 'function' ? getCombat(cSweep) : null;
+      const myKey = String(cb.id != null ? cb.id : cb.name || '');
+      if (combatSweep && Array.isArray(combatSweep.combatants) && myKey) {
+        combatSweep.combatants.forEach(function (other) {
+          if (!other) return;
+          if (other.sapDisFrom && String(other.sapDisFrom) === myKey) { other.sapDisPending = false; other.sapDisFrom = null; }
+          if (other.speedDropFrom && String(other.speedDropFrom) === myKey) { other.speedDrop = 0; other.speedDropFrom = null; }
+        });
+      }
+    } catch (e) {}
     // Tick down timed conditions like "Poisoned (2)" → "Poisoned (1)"
     try {
       if (cb.conditions && typeof cb.conditions === 'string') {
@@ -7424,12 +7439,20 @@ const FEATURE_SECTION = {
       hitLine = ' · set Target AC to resolve hit';
       hits = false;
     }
+    // Weapon Mastery: consume the one-shot riders this attack just used (a
+    // sapped creature's Disadvantage ends after its next attack roll; a Vexed
+    // creature's Advantage ends after the wielder's next attack against it),
+    // then apply the rider the DM selected for this attack.
+    const selfKeyA = String(cb.id != null ? cb.id : cb.name || '');
+    if (cb.sapDisPending) { cb.sapDisPending = false; cb.sapDisFrom = null; }
+    if (tgtForMods && tgtForMods.vexAdvFrom && String(tgtForMods.vexAdvFrom) === selfKeyA) { tgtForMods.vexAdvFrom = null; }
+    const masteryNote = applyWeaponMasteryRider(cb, tgtForMods, weaponMasteryOn(panel), hits, { atkName: atkName, isRanged: isRangedAtk, dmgType: (document.getElementById('cr-dmg-type') || {}).value });
     const dmgEl = document.getElementById('cr-dmg');
     const dmgBonusEl = document.getElementById('cr-dmg-bonus');
     const rollHtml = '<div><strong>' + (atkName || 'Attack') + '</strong> · ' + (res.note || '') + '</div>'
       + '<div>To hit: <strong>' + res.formula + '</strong>'
       + (res.isCrit ? ' · CRIT' : '') + (res.isFumble ? ' · FUMBLE' : '') + hitLine + condNote + '</div>'
-      + '<div class="muted">' + (hits ? 'Damage Roll is ready.' : 'Miss — Damage Roll locked.') + '</div>';
+      + '<div class="muted">' + (hits ? 'Damage Roll is ready.' : 'Miss — Damage Roll locked.') + (masteryNote ? (' · ' + escapeHtml(masteryNote)) : '') + '</div>';
     try { window.__pendingDiceFaces = (res.faces && res.faces.length) ? res.faces : [{ sides: 20, value: res.used }]; } catch (e) {}
     try { if (typeof publishCombatRollResult === 'function') publishCombatRollResult(rollHtml, cb); } catch (e) {}
     var snapTargetIds = [];
@@ -8192,6 +8215,15 @@ const FEATURE_SECTION = {
     // Reckless Attack (Barbarian 2): while the target attacks recklessly, attack
     // rolls against them have advantage until the start of their next turn.
     if (target && target.recklessActive) { adv = true; notes.push('target reckless'); }
+    // Weapon Mastery — Sap: a sapped creature has Disadvantage on its next
+    // attack roll before the start of the wielder's next turn.
+    if (attacker && attacker.sapDisPending) { dis = true; notes.push('sapped'); }
+    // Weapon Mastery — Vex: the wielder has Advantage on its next attack roll
+    // against a creature it hit with a Vex weapon (flagged on that creature).
+    if (target && target.vexAdvFrom) {
+      const selfKeyV = String(attacker.id != null ? attacker.id : attacker.name || '');
+      if (selfKeyV && String(target.vexAdvFrom) === selfKeyV) { adv = true; notes.push('vex'); }
+    }
     if (combatantHasCondition(target, 'prone')) {
       if (opts.ranged) { dis = true; notes.push('prone vs ranged'); }
       else { adv = true; notes.push('prone vs melee'); }
@@ -8237,6 +8269,127 @@ const FEATURE_SECTION = {
   function recklessAttackOn(panel) {
     const el = (panel && panel.querySelector && panel.querySelector('#cr-reckless')) || document.getElementById('cr-reckless');
     return !!(el && el.checked);
+  }
+  /** Weapon Mastery property chosen in the combat roll panel (Barbarian,
+   *  Fighter, Paladin, Ranger, or Rogue L1+ feature). The DM picks the
+   *  property for this attack; the engine applies the matching rider. */
+  function weaponMasteryOn(panel) {
+    const el = (panel && panel.querySelector && panel.querySelector('#cr-mastery')) || document.getElementById('cr-mastery');
+    return (el && el.value) ? String(el.value) : '';
+  }
+  /** Weapon Mastery: how many weapon kinds the combatant may pick (2024
+   *  ladder). Fighter: 3 at L1, 4 at 10, 6 at 16. Barbarian (melee only):
+   *  2 at L1, 3 at 4, 4 at 10. Paladin, Ranger, Rogue: 2 throughout. */
+  function weaponMasteryCountFor(cb) {
+    var f = classLevelFor(cb, 'fighter');
+    if (f > 0) return f >= 16 ? 6 : (f >= 10 ? 4 : 3);
+    var b = classLevelFor(cb, 'barbarian');
+    if (b > 0) return b >= 10 ? 4 : (b >= 4 ? 3 : 2);
+    return 2;
+  }
+  /** Weapon Mastery property dropdown for the combat roll panel. Rendered only
+   *  when the combatant has the Weapon Mastery feature; the DM picks the
+   *  property for the current attack. Each option's tooltip lists the weapons
+   *  that gain that property. */
+  function weaponMasterySelectHtmlFor(cb) {
+    if (!classFeatureHasEffect(cb, 'weaponMastery')) return '';
+    var reg = (typeof window !== 'undefined' && window.WEAPON_MASTERY_PROPERTIES) ? window.WEAPON_MASTERY_PROPERTIES : null;
+    var ids = ['sap', 'vex', 'slow', 'topple', 'push', 'cleave', 'graze', 'nick'];
+    var opts = '<option value="">— none —</option>';
+    for (var i = 0; i < ids.length; i++) {
+      var id = ids[i];
+      var p = reg ? reg[id] : null;
+      var label = (p && p.name) ? p.name : id;
+      var weapons = (p && Array.isArray(p.weapons)) ? p.weapons.join(', ') : '';
+      opts += '<option value="' + id + '" title="' + escapeHtml(weapons) + '">' + escapeHtml(label) + '</option>';
+    }
+    var cnt = weaponMasteryCountFor(cb); // weapon kinds this character picks (Fighter/Barbarian grow with level)
+    return '<select id="cr-mastery" title="Weapon Mastery — you pick ' + cnt + ' weapon kinds and re-pick after a Long Rest; choose the property for this attack (Sap/Vex/Slow apply automatically; Topple sets the Save DC; the rest are logged for the DM)" style="max-width:8rem">' + opts + '</select>';
+  }
+  /** Weapon Mastery rider resolution (2024 SRD). The DM picks the mastery
+   *  property for this attack in the panel (#cr-mastery); on a hit or miss the
+   *  matching rider applies. Sap, Vex, and Slow set combatant flags the combat
+   *  engine already reads (attack advantage/disadvantage in getAttackModifiers,
+   *  Speed in effectiveSpeedFor) and expire on their own timing; Topple
+   *  computes the Constitution save DC, pre-fills the Save DC field, and
+   *  auto-resolves Prone for NPC targets; Push, Cleave, Graze, and Nick are
+   *  logged for DM adjudication because movement, a second target, miss damage,
+   *  and action economy are not tracked per attack. Returns a short note for
+   *  the roll display, or '' when no rider applies. */
+  function applyWeaponMasteryRider(cb, tgt, masteryId, hits, opts) {
+    opts = opts || {};
+    if (!cb || !masteryId) return '';
+    if (!classFeatureHasEffect(cb, 'weaponMastery')) return ''; // no feature: ignore
+    var reg = (typeof window !== 'undefined' && window.WEAPON_MASTERY_PROPERTIES) ? window.WEAPON_MASTERY_PROPERTIES : null;
+    var prop = reg ? reg[masteryId] : null;
+    if (!prop) return '';
+    var who = (cb && (cb.name || 'Attacker')) || 'Attacker';
+    var tgtName = (tgt && (tgt.name || 'the target')) || 'the target';
+    var selfKey = String(cb.id != null ? cb.id : cb.name || '');
+    var isRanged = !!(opts && opts.isRanged);
+
+    // Hit riders
+    if (hits && tgt) {
+      if (masteryId === 'sap') {
+        tgt.sapDisPending = true;
+        tgt.sapDisFrom = selfKey;
+        try { appendSharedCombatLog(who + ' · ' + prop.name + ': ' + tgtName + ' has Disadvantage on its next attack roll'); } catch (e) {}
+        return 'Sap — ' + tgtName + ' has Disadvantage on its next attack roll';
+      }
+      if (masteryId === 'vex') {
+        tgt.vexAdvFrom = selfKey;
+        try { appendSharedCombatLog(who + ' · ' + prop.name + ': Advantage on your next attack against ' + tgtName); } catch (e) {}
+        return 'Vex — Advantage on your next attack against ' + tgtName;
+      }
+      if (masteryId === 'slow') {
+        tgt.speedDrop = Math.max(Number(tgt.speedDrop) || 0, 10); // never stacks past 10
+        tgt.speedDropFrom = selfKey;
+        try { appendSharedCombatLog(who + ' · ' + prop.name + ': ' + tgtName + ' Speed −10 ft. until the start of your next turn'); } catch (e) {}
+        return 'Slow — ' + tgtName + ' Speed −10 ft. until the start of your next turn';
+      }
+      if (masteryId === 'push') {
+        try { appendSharedCombatLog(who + ' · ' + prop.name + ': ' + tgtName + ' pushed up to 10 ft. straight away (Large or smaller)'); } catch (e) {}
+        return 'Push — ' + tgtName + ' pushed up to 10 ft. straight away (DM: movement)';
+      }
+      if (masteryId === 'topple') {
+        var pb = profBonusForLevel(Number(cb.level) || 1);
+        var abMod = combatantSaveMod(cb, isRanged ? 'dex' : 'str');
+        var dc = 8 + abMod + pb;
+        try {
+          var dcEls = document.querySelectorAll('#cr-dc');
+          for (var d = 0; d < dcEls.length; d++) { dcEls[d].value = String(dc); }
+        } catch (e) {}
+        var isNpc = !(typeof isPlayerCombatant === 'function' && isPlayerCombatant(tgt));
+        if (isNpc) {
+          var disExh = (typeof exhaustionRollDis === 'function') ? exhaustionRollDis(tgt) : false;
+          var r = (typeof rollD20WithAdv === 'function') ? rollD20WithAdv(false, disExh) : { used: 10 };
+          var mod = combatantSaveMod(tgt, 'con');
+          var total = r.used + mod;
+          var failed = total < dc;
+          if (failed && typeof addCondition === 'function') { try { addCondition(tgt, 'Prone'); } catch (e) {} }
+          try { appendSharedCombatLog(who + ' · ' + prop.name + ': ' + tgtName + ' CON save ' + r.used + (mod >= 0 ? '+' : '') + mod + ' = ' + total + ' vs DC ' + dc + (failed ? ' — Prone' : ' — resists')); } catch (e) {}
+          return 'Topple — ' + tgtName + (failed ? ' falls Prone (CON ' + total + ' vs DC ' + dc + ')' : ' resists (CON ' + total + ' vs DC ' + dc + ')');
+        }
+        try { appendSharedCombatLog(who + ' · ' + prop.name + ': ' + tgtName + ' rolls a CON save (DC ' + dc + ') — apply Prone on a failure'); } catch (e) {}
+        return 'Topple — ' + tgtName + ' CON save DC ' + dc + ' (player rolls; Apply Prone on a failure)';
+      }
+    }
+    // Miss riders
+    if (!hits && tgt && masteryId === 'graze') {
+      var abModG = combatantSaveMod(cb, isRanged ? 'dex' : 'str');
+      try { appendSharedCombatLog(who + ' · ' + prop.name + ': miss — deal ' + (abModG >= 0 ? '+' : '') + abModG + ' damage' + (opts.dmgType ? (' (' + opts.dmgType + ')') : '')); } catch (e) {}
+      return 'Graze — deal ' + (abModG >= 0 ? '+' : '') + abModG + ' damage on the miss';
+    }
+    // Action riders (not hit/miss dependent)
+    if (masteryId === 'cleave') {
+      try { appendSharedCombatLog(who + ' · ' + prop.name + ': may attack a 2nd creature within 5 ft of ' + tgtName + ' and in reach (no ability mod to damage), once per turn'); } catch (e) {}
+      return 'Cleave — attack a 2nd creature within 5 ft of ' + tgtName + ' (once per turn)';
+    }
+    if (masteryId === 'nick') {
+      try { appendSharedCombatLog(who + ' · ' + prop.name + ': extra attack is part of the Attack action (not a Bonus Action), once per action'); } catch (e) {}
+      return 'Nick — extra attack is part of the Attack action (once per action)';
+    }
+    return '';
   }
 
   // ─── Feat mechanical resolution ───────────────────────────────────────────
@@ -8486,6 +8639,9 @@ const FEATURE_SECTION = {
     const exh = exhaustionLevelFor(cb);
     if (exh >= 5) return 0;
     let sp = base + featSpeedBonusFor(cb) + classFeatureSpeedBonusFor(cb); // Mobile / Fast Movement: +10 ft. — exhaustion still halves the total
+    // Weapon Mastery — Slow: a creature hit with a Slow weapon has its Speed
+    // reduced by 10 ft. until the start of the wielder's next turn (never below 0).
+    sp = Math.max(0, sp - (Number(cb.speedDrop) || 0));
     if (exh >= 2) sp = Math.floor(sp / 2);
     if (combatantHasCondition(cb, 'blinded')) sp = Math.floor(sp / 2);
     return sp;
@@ -10208,6 +10364,7 @@ const FEATURE_SECTION = {
             <label class="checkbox-row" style="margin:0"><input type="checkbox" id="cr-force-crit" /> Force crit</label>
             <label class="checkbox-row" style="margin:0" title="Great Weapon Master / Sharpshooter: −5 to attack rolls, +10 damage on a hit"><input type="checkbox" id="cr-gwm" /> GWM/SS −5/+10</label>
             <label class="checkbox-row" style="margin:0" title="Reckless Attack (Barbarian 2): advantage on your attack rolls until the start of your next turn — but attack rolls against you have advantage during that time"><input type="checkbox" id="cr-reckless" /> Reckless</label>
+            ${weaponMasterySelectHtmlFor(cb)}
           </div>
           <div class="detail-block" style="margin-top:0.75rem">
             <div class="detail-label">Combat Log</div>
@@ -10512,9 +10669,16 @@ const FEATURE_SECTION = {
         hitLine = ' · <span class="muted">set Target AC to resolve hit</span>';
         hits = false;
       }
+      // Weapon Mastery: consume the one-shot riders this attack just used,
+      // then apply the rider the DM selected (Sap/Vex/Slow/Topple set state;
+      // the rest are logged for DM adjudication).
+      const selfKeyB = String(cb.id != null ? cb.id : cb.name || '');
+      if (cb.sapDisPending) { cb.sapDisPending = false; cb.sapDisFrom = null; }
+      if (tgtForMods && tgtForMods.vexAdvFrom && String(tgtForMods.vexAdvFrom) === selfKeyB) { tgtForMods.vexAdvFrom = null; }
+      const masteryNote = applyWeaponMasteryRider(cb, tgtForMods, weaponMasteryOn(panel), hits, { atkName: atkName, isRanged: isRangedAtk, dmgType: (panel.querySelector('#cr-dmg-type') || document.getElementById('cr-dmg-type') || {}).value });
       const rollHtml = `<div><strong>${escapeHtml(atkName)}</strong> · ${escapeHtml(res.note)}</div>
           <div>To hit: <strong>${res.formula}</strong>${res.isCrit ? ' · CRIT' : ''}${res.isFumble ? ' · FUMBLE' : ''}${hitLine}${condNote}</div>
-          <div class="muted">${hits ? 'Damage Roll is ready.' : 'Miss — Damage Roll locked.'}</div>`;
+          <div class="muted">${hits ? 'Damage Roll is ready.' : 'Miss — Damage Roll locked.'}${masteryNote ? (' · ' + escapeHtml(masteryNote)) : ''}</div>`;
       // Adv/dis: animate both d20s; normal: single d20
       try {
         window.__pendingDiceFaces = (res.faces && res.faces.length) ? res.faces : [{ sides: 20, value: res.used }];

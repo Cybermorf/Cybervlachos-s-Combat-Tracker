@@ -101,15 +101,61 @@
     notes: ['Wired into both attack-resolution AC sites via effectiveACFor; the sheet AC wins when higher. Skipped while the combatant wears equipped armor or has default stats.']
   };
 
-  // Weapon Mastery (L1, grows at 4/10/16): mastery properties on chosen
-  // weapons (Sap, Vex, Cleave, Pusher, etc.). Needs per-weapon mastery
-  // tracking and per-property effects; descriptive for now.
+  // Weapon Mastery (L1, grows at 4/10/16): pick weapon kinds whose mastery
+  // property grants a rider on a hit or miss. Fighter picks 3 kinds at L1
+  // (4 at 10, 6 at 16); Barbarian picks 2 melee kinds (3 at 4, 4 at 10);
+  // Paladin, Ranger, and Rogue pick 2 throughout. Re-pick after a Long Rest
+  // (Barbarian/Fighter may swap one pick). The property rules live in
+  // window.WEAPON_MASTERY_PROPERTIES; the engine applies Sap/Vex/Slow as
+  // combatant flags, Topple as a Constitution save DC, and logs
+  // Push/Cleave/Graze/Nick for DM adjudication.
   R['weapon-mastery'] = {
     name: 'Weapon Mastery',
-    classes: ['barbarian', 'monk', 'rogue', 'ranger', 'fighter'],
+    classes: ['barbarian', 'fighter', 'paladin', 'ranger', 'rogue'],
     minLevel: 1,
-    effects: [{ type: 'weaponMastery', count: 2 }],
-    notes: ['Mastery properties need weapon-level tracking; not wired yet.']
+    effects: [{ type: 'weaponMastery', count: 2, fighterCount: 3 }],
+    notes: ['Sap/Vex/Slow set flags the combat engine reads (getAttackModifiers advantage/disadvantage, effectiveSpeedFor Speed) and expire on their own timing; Topple computes the CON save DC and auto-resolves Prone for NPC targets; Push/Cleave/Graze/Nick are logged for the DM. Weapon-level mastery selection is DM-managed — the tracker has no per-weapon inventory tracking, so the DM picks the property per attack in the roll panel.']
+  };
+
+  // Weapon Mastery properties (SRD 5.2.1, 2024). Each property lists the
+  // weapons that gain it (mastery is tied to a weapon, but the tracker has no
+  // per-weapon state, so the DM picks the property per attack) and how it
+  // resolves. trigger: 'hit' (rider on a hit), 'miss' (rider on a miss), or
+  // 'action' (action-economy change). The engine reads these in
+  // applyWeaponMasteryRider (js/app.js).
+  window.WEAPON_MASTERY_PROPERTIES = {
+    cleave: {
+      name: 'Cleave', trigger: 'hit', weapons: ['Greataxe', 'Halberd'],
+      text: 'On a melee hit, you can attack a second creature within 5 feet of the first and within your reach; that attack\'s damage roll adds no ability modifier unless it would be negative.'
+    },
+    graze: {
+      name: 'Graze', trigger: 'miss', weapons: ['Glaive', 'Greatsword'],
+      text: 'If your attack roll with this weapon misses a creature, you deal damage to it equal to the ability modifier you used for the attack roll (of the weapon\'s damage type).'
+    },
+    nick: {
+      name: 'Nick', trigger: 'action', weapons: ['Dagger', 'Light hammer', 'Sickle', 'Scimitar'],
+      text: 'When you take the Attack action and make the extra attack granted by this weapon, you can make that extra attack as part of the Attack action instead of as a Bonus Action — but only once per action, and only against a different target than the first attack.'
+    },
+    push: {
+      name: 'Push', trigger: 'hit', weapons: ['Greatclub', 'Pike', 'Warhammer', 'Heavy crossbow'],
+      text: 'On a hit, you can push the creature up to 10 feet straight away from you if it is Large or smaller.'
+    },
+    sap: {
+      name: 'Sap', trigger: 'hit', weapons: ['Mace', 'Spear', 'Flail', 'Longsword', 'Morningstar', 'War pick'],
+      text: 'On a hit, the target has Disadvantage on its next attack roll before the start of your next turn.'
+    },
+    slow: {
+      name: 'Slow', trigger: 'hit', weapons: ['Club', 'Javelin', 'Light crossbow', 'Sling', 'Whip', 'Longbow', 'Musket'],
+      text: 'On a hit that deals damage, you can reduce the target\'s Speed by 10 feet until the start of your next turn. The reduction never drops Speed to less than 0, and it doesn\'t stack with itself.'
+    },
+    topple: {
+      name: 'Topple', trigger: 'hit', weapons: ['Quarterstaff', 'Battleaxe', 'Lance', 'Maul', 'Trident'],
+      text: 'On a hit, the target must make a Constitution saving throw (DC 8 + the ability modifier used for the attack roll + your proficiency bonus) or fall Prone.'
+    },
+    vex: {
+      name: 'Vex', trigger: 'hit', weapons: ['Handaxe', 'Dart', 'Shortbow', 'Rapier', 'Shortsword', 'Blowgun', 'Hand crossbow', 'Pistol'],
+      text: 'On a hit that deals damage, you have Advantage on your next attack roll against that creature before the end of your next turn.'
+    }
   };
 
   window.CLASS_FEATURE_MECHANICS = R;
