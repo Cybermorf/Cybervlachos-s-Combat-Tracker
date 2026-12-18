@@ -1117,6 +1117,9 @@
         feats: opts.feats || [],
         inventory: opts.inventory || [],
         classes: opts.classes || null,
+        dex: opts.dex || 10,
+        con: opts.con || 10,
+        wis: opts.wis || 10,
         class: opts.class || '',
         level: opts.level || 1,
         tempHp: 0,
@@ -1331,6 +1334,30 @@
       add('Multiclass class-feature gating',
         dMc === 2 && dMc16 === 4,
         'Barb5/Fighter15 raging ' + dMc + ' / Barb16/Fighter19 raging ' + dMc16 + ' (want 2/4)');
+
+      // 14) Unarmored Defense AC floor + Danger Sense save advantage —
+      // resolver level (the roll paths add the advantage at roll time).
+      var udBarb = mkSandbox('REG UD1', 'party', { class: 'Barbarian', level: 1, ac: 12, dex: 16, con: 16 });
+      var udBarbHi = mkSandbox('REG UD2', 'party', { class: 'Barbarian', level: 1, ac: 15, dex: 16, con: 16 });
+      var udBarbArmor = mkSandbox('REG UD3', 'party', { class: 'Barbarian', level: 1, ac: 15, dex: 16, con: 16, inventory: [{ name: 'Plate', category: 'armor', armorType: 'heavy', equipped: true }] });
+      var udMonk = mkSandbox('REG UD4', 'party', { class: 'Monk', level: 3, ac: 12, dex: 16, wis: 14 });
+      var udFighter = mkSandbox('REG UD5', 'party', { class: 'Fighter', level: 5, ac: 18, dex: 16, con: 16 });
+      var udDefaults = mkSandbox('REG UD6', 'party', { class: 'Barbarian', level: 1, ac: 13 });
+      var acUd = effectiveACFor(udBarb);
+      var acUdHi = effectiveACFor(udBarbHi);
+      var acUdArm = effectiveACFor(udBarbArmor);
+      var acUdMonk = effectiveACFor(udMonk);
+      var acUdFighter = effectiveACFor(udFighter);
+      var acUdDef = effectiveACFor(udDefaults);
+      var dsBarb2 = classFeatureSaveAdvFor(mkSandbox('REG DS1', 'party', { class: 'Barbarian', level: 2 }), 'dex');
+      var dsBarb2Str = classFeatureSaveAdvFor(mkSandbox('REG DS2', 'party', { class: 'Barbarian', level: 2 }), 'str');
+      var dsBarb1 = classFeatureSaveAdvFor(mkSandbox('REG DS3', 'party', { class: 'Barbarian', level: 1 }), 'dex');
+      var dsFighter = classFeatureSaveAdvFor(mkSandbox('REG DS4', 'party', { class: 'Fighter', level: 5 }), 'dex');
+      add('Unarmored Defense + Danger Sense',
+        acUd === 16 && acUdHi === 16 && acUdArm === 15 && acUdMonk === 15 && acUdFighter === 18 && acUdDef === 13 &&
+        dsBarb2 === true && dsBarb2Str === false && dsBarb1 === false && dsFighter === false,
+        'barb AC ' + acUd + '/' + acUdHi + '/armored ' + acUdArm + ' · monk ' + acUdMonk + ' · fighter ' + acUdFighter + ' · default-stats ' + acUdDef + ' (want 16/16/15/15/18/13) · ' +
+        'danger sense dex ' + dsBarb2 + '/str ' + dsBarb2Str + '/barb1 ' + dsBarb1 + '/fighter ' + dsFighter + ' (want true/false/false/false)');
 
       // Clean up the sessionStorage keys this run created
       try {
@@ -7324,10 +7351,16 @@ const FEATURE_SECTION = {
         const idx = parseInt(sel.selectedOptions[0].value, 10);
         const tgt = combat.combatants[idx];
         if (tgt) tgtCover = coverBonusFor(tgt);
-        if (tgt && tgt.ac != null && (isNaN(acVal) || acVal === 0)) {
-          acVal = parseInt(tgt.ac, 10);
-          const acInput = document.getElementById('cr-ac');
-          if (acInput && !acInput.value) acInput.value = String(acVal);
+        if (tgt && (isNaN(acVal) || acVal === 0)) {
+          // Unarmored Defense: resolve against 10 + Dex + Con/Wis for a
+          // qualifying unarmoured barbarian/monk (never below the sheet AC)
+          const sheetAc = Number(tgt.ac) || 0;
+          const effAc = typeof effectiveACFor === 'function' ? Number(effectiveACFor(tgt)) || 0 : sheetAc;
+          if (effAc > 0) {
+            acVal = effAc;
+            const acInput = document.getElementById('cr-ac');
+            if (acInput && !acInput.value) acInput.value = String(acVal);
+          }
         }
       }
     } catch (e) {}
@@ -8247,21 +8280,29 @@ const FEATURE_SECTION = {
     return best;
   }
   /** Resolve a class-feature effect for a combatant from
-   *  window.CLASS_FEATURE_MECHANICS: the entry class list must loosely
+   *  window.CLASS_FEATURE_MECHANICS. The entry class list must loosely
    *  match a combatant class and that class's level must be at least the
-   *  entry minLevel. Engine-handled entries are skipped so their effects
-   *  are not double-resolved. Returns { entry, effect, level }. */
+   *  entry minLevel. An effect may narrow its scope with its own `classes`
+   *  list (Unarmored Defense carries a different formula per class); such
+   *  an effect only matches when the combatant has one of those classes at
+   *  the minLevel or above, and the reported level is that class's level.
+   *  Engine-handled entries are skipped so their effects are not
+   *  double-resolved. Returns { entry, effect, level }. */
   function classFeatureEntryFor(cb, type) {
     var R = window.CLASS_FEATURE_MECHANICS || {};
     var keys = Object.keys(R);
     for (var i = 0; i < keys.length; i++) {
       var entry = R[keys[i]];
       if (!entry || entry.engineHandled || !Array.isArray(entry.effects)) continue;
-      var lvl = classFeatureMatchLevelFor(cb, entry);
-      if (!lvl || lvl < (Number(entry.minLevel) || 1)) continue;
+      var entryLvl = classFeatureMatchLevelFor(cb, entry);
+      var need = Number(entry.minLevel) || 1;
       for (var k = 0; k < entry.effects.length; k++) {
         var e = entry.effects[k];
-        if (e && e.type === type) return { entry: entry, effect: e, level: lvl };
+        if (!e || e.type !== type) continue;
+        var effectClasses = Array.isArray(e.classes) ? e.classes : null;
+        var lvl = (effectClasses && effectClasses.length) ? classFeatureMatchLevelFor(cb, { classes: effectClasses }) : entryLvl;
+        if (!lvl || lvl < need) continue;
+        return { entry: entry, effect: e, level: lvl };
       }
     }
     return null;
@@ -8311,6 +8352,46 @@ const FEATURE_SECTION = {
     if (!e) return 0;
     if (e.requires === 'no-heavy-armor' && wearingHeavyArmor(cb)) return 0;
     return Number(e.value) || 0;
+  }
+  /** True when the combatant wears any equipped armor (light, medium, or
+   *  heavy). Combatants with no inventory data count as unarmoured. */
+  function wearingAnyArmor(cb) {
+    var inv = Array.isArray(cb && cb.inventory) ? cb.inventory : [];
+    for (var i = 0; i < inv.length; i++) {
+      var it = inv[i];
+      if (it && it.category === 'armor' && it.equipped) return true;
+    }
+    return false;
+  }
+  /** Unarmored Defense AC (barbarian: 10 + Dex + Con, shield allowed;
+   *  monk: 10 + Dex + Wis). Applies only when the combatant qualifies,
+   *  wears no equipped armor, and has real ability scores (any relevant
+   *  score above 10); otherwise the sheet AC stands. The result never goes
+   *  below the sheet AC, so a DM-entered value always wins. */
+  function effectiveACFor(cb) {
+    var sheet = Number(cb && cb.ac) || 0;
+    var m = classFeatureEntryFor(cb, 'baseAc');
+    if (!m || !m.effect || !m.effect.formula) return sheet;
+    if (wearingAnyArmor(cb)) return sheet; // armored: the sheet AC is armor-based
+    var hasData = (Number(cb && cb.dex) > 10) || (Number(cb && cb.con) > 10) || (Number(cb && cb.wis) > 10);
+    if (!hasData) return sheet; // default stats: trust the sheet
+    var mod = function (key) {
+      var s = Number(cb && cb[key]);
+      if (!s) s = 10;
+      return Math.floor((s - 10) / 2);
+    };
+    var f = String(m.effect.formula).toLowerCase().replace(/\s+/g, ' ');
+    var bonus = 0;
+    if (f === '10 + dex + con') bonus = mod('dex') + mod('con');
+    else if (f === '10 + dex + wis') bonus = mod('dex') + mod('wis');
+    else return sheet; // unknown formula shape: leave the sheet value alone
+    return Math.max(sheet, 10 + bonus);
+  }
+  /** Danger Sense: advantage on the listed ability's saving throws. */
+  function classFeatureSaveAdvFor(cb, ability) {
+    var e = classFeatureEffectFor(cb, 'saveAdv');
+    if (!e) return false;
+    return String(e.ability || '').toLowerCase() === String(ability || '').toLowerCase();
   }
 
   /** Effective speed after conditions: grappled/restrained/paralyzed/petrified/
@@ -10317,13 +10398,14 @@ const FEATURE_SECTION = {
         const packs = typeof getSelectedTargets === 'function' ? getSelectedTargets() : [];
         if (packs && packs[0] && packs[0].target) {
           tgtCover = coverBonusFor(packs[0].target);
-          if (packs[0].target.ac != null) {
-            const tac = parseInt(packs[0].target.ac, 10);
-            if (!isNaN(tac)) {
-              acVal = tac;
-              const acInput = panel.querySelector('#cr-ac');
-              if (acInput && !acInput.value) acInput.value = String(tac);
-            }
+          // Unarmored Defense: same 10 + Dex + Con/Wis floor as the other
+          // resolution path; the sheet AC still wins when it is higher
+          const sheetAc = Number(packs[0].target.ac) || 0;
+          const effAc = typeof effectiveACFor === 'function' ? Number(effectiveACFor(packs[0].target)) || 0 : sheetAc;
+          if (effAc > 0) {
+            acVal = effAc;
+            const acInput = panel.querySelector('#cr-ac');
+            if (acInput && !acInput.value) acInput.value = String(acVal);
           }
         }
       } catch (e) {}
@@ -17268,10 +17350,11 @@ function escapeHtml(str) {
     const disRestrained = (ab === 'str' || ab === 'dex') && combatantHasCondition(cb, 'restrained');
     const disExh = exhaustionRollDis(cb); // exhaustion 3+ → disadvantage on saving throws
     const disSave = disRestrained || disExh;
-    const r = rollD20WithAdv(false, disSave);
+    const advDanger = classFeatureSaveAdvFor(cb, ability); // Danger Sense: advantage on Dex saves (cancels with disadvantage)
+    const r = rollD20WithAdv(advDanger, disSave);
     const total = r.used + mod;
     const ok = total >= dc;
-    const note = (cb.name || 'NPC') + ' ' + ab.toUpperCase() + ' save ' + r.used + (mod >= 0 ? '+' : '') + mod + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success (half)' : ' — fail (full)') + (blessD ? ' (bless +' + blessD + ')' : '') + (coverSave ? ' (cover +' + coverSave + ')' : '') + (disRestrained ? ' (restrained: disadvantage)' : '') + (disExh ? ' (exhaustion ' + exhaustionLevelFor(cb) + ': disadvantage)' : '');
+    const note = (cb.name || 'NPC') + ' ' + ab.toUpperCase() + ' save ' + r.used + (mod >= 0 ? '+' : '') + mod + ' = ' + total + ' vs DC ' + dc + (ok ? ' — success (half)' : ' — fail (full)') + (blessD ? ' (bless +' + blessD + ')' : '') + (coverSave ? ' (cover +' + coverSave + ')' : '') + (advDanger && !disSave ? ' (danger sense: advantage)' : '') + (disRestrained ? ' (restrained: disadvantage)' : '') + (disExh ? ' (exhaustion ' + exhaustionLevelFor(cb) + ': disadvantage)' : '');
     try { appendSharedCombatLog(note); } catch (e) {}
     try { toast(note); } catch (e) {}
     return ok;
@@ -17315,7 +17398,7 @@ function escapeHtml(str) {
     overlay.innerHTML = '<div class="con-check-card con-check-player">'
       + '<div class="con-check-title">Save for half</div>'
       + '<p><strong>' + (cb.name || 'Character') + '</strong> — ' + String(ability || 'dex').toUpperCase() + ' save</p>'
-      + '<p class="con-check-dc">DC <strong>' + dc + '</strong> · ' + String(ability || 'DEX').toUpperCase() + ' ' + (mod >= 0 ? '+' : '') + mod + (coverSave ? ' (+' + coverSave + ' cover)' : '') + (exhaustionRollDis(cb) ? ' · exhaustion ' + exhaustionLevelFor(cb) + ' (dis)' : '') + '</p>'
+      + '<p class="con-check-dc">DC <strong>' + dc + '</strong> · ' + String(ability || 'DEX').toUpperCase() + ' ' + (mod >= 0 ? '+' : '') + mod + (coverSave ? ' (+' + coverSave + ' cover)' : '') + (classFeatureSaveAdvFor(cb, ability) ? ' · danger sense (adv)' : '') + (exhaustionRollDis(cb) ? ' · exhaustion ' + exhaustionLevelFor(cb) + ' (dis)' : '') + '</p>'
       + '<button type="button" class="con-d20-btn" id="half-d20-' + saveId + '">d20</button>'
       + '<p class="muted small">Press the die to roll. Success takes half damage.</p>'
       + '<div class="con-check-result" hidden></div></div>';
@@ -17336,7 +17419,8 @@ function escapeHtml(str) {
           const disRestrained = (abS === 'str' || abS === 'dex') && combatantHasCondition(cb, 'restrained');
           const disExh = exhaustionRollDis(cb); // exhaustion 3+ → disadvantage on saving throws
           const disSave = disRestrained || disExh;
-          const r = rollD20WithAdv(false, disSave);
+          const advDanger = classFeatureSaveAdvFor(cb, ability); // Danger Sense: advantage on Dex saves (cancels with disadvantage)
+          const r = rollD20WithAdv(advDanger, disSave);
           const d20 = r.used;
           const blessD = blessDieRoll(cb);
           const modTotal = mod + blessD + coverSave;

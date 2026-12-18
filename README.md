@@ -130,13 +130,16 @@ the Dungeon Alchemist / Foundry / Roll20 sync stays last.
 3. **Class features — started.** `js/class-features-data.js` mirrors the
    feat registry for class features, resolved from each combatant's class
    and level — per-class levels when a character is multiclass, so Rage
-   Damage scales with Barbarian levels, not the total. Rage Damage
-   (+2/+3/+4 ladder on both damage rolls) and Fast Movement (+10 speed
-   unless wearing Heavy armor) are wired, and Feral Instinct now
-   correctly requires Barbarian 7 (it fired at 5). Remaining: Reckless
-   Attack, Unarmored Defense, Danger Sense, Weapon Mastery — each waits
-   on an engine hook (attack-time choice, armor-worn flag, save-advantage)
-   noted in the registry.
+   Damage scales with Barbarian levels, not the total. Wired so far: Rage
+   Damage (+2/+3/+4 ladder on both damage rolls), Fast Movement (+10 speed
+   unless wearing Heavy armor), Danger Sense (advantage on Dex saves on
+   both the NPC auto-save and the player save popup), and Unarmored
+   Defense (10 + Dex + Con for barbarians, 10 + Dex + Wis for monks —
+   raised at both attack-resolution AC sites when the character wears no
+   armor, never below the sheet AC). Feral Instinct now correctly
+   requires Barbarian 7 (it fired at 5). Remaining: Reckless Attack and
+   Weapon Mastery — each waits on an engine hook (attack-time choice,
+   per-weapon tracking) noted in the registry.
 4. **Deferred feat hooks.** Damage-dice feats (Great Weapon Fighting, Savage
    Attacker), armor-conditional AC and damage reduction (Defense, Dual
    Wielder, Heavy Armor Master), concentration saves (War Caster), and

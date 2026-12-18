@@ -35,14 +35,15 @@
     ]
   };
 
-  // Danger Sense (L2): Advantage on Dexterity saving throws.
-  // Needs the save-advantage hook (the same one War Caster waits on).
+  // Danger Sense (L2): Advantage on Dexterity saving throws. Wired through
+  // classFeatureSaveAdvFor into autoNpcHalfSave and the player half-save
+  // popup; advantage cancels with disadvantage per the standard rules.
   R['danger-sense'] = {
     name: 'Danger Sense',
     classes: ['barbarian'],
     minLevel: 2,
     effects: [{ type: 'saveAdv', ability: 'dex' }],
-    notes: ['saveAdv hook not wired yet; declared for the next batch.']
+    notes: ['Wired into both half-save paths; the roll log and popup show "(danger sense: advantage)".']
   };
 
   // Reckless Attack (L2): Advantage on Strength attack rolls until the start
@@ -82,9 +83,12 @@
   };
 
   // Unarmored Defense (Barbarian L1 / Monk L1): base AC 10 + Dex + Con
-  // (barbarian, shield allowed) or 10 + Dex + Wis (monk, no shield).
-  // Needs an armor-worn flag and an AC recompute hook; combatant AC is a
-  // static field today.
+  // (barbarian, shield allowed) or 10 + Dex + Wis (monk, no shield). Each
+  // effect carries its own classes list so the resolver picks the right
+  // formula per class. Wired through effectiveACFor at both attack-
+  // resolution sites: the formula applies only when no armor is equipped
+  // and the combatant has real ability scores, and it never goes below
+  // the sheet AC (a DM-entered value always wins).
   R['unarmored-defense'] = {
     name: 'Unarmored Defense',
     classes: ['barbarian', 'monk'],
@@ -93,7 +97,7 @@
       { type: 'baseAc', formula: '10 + dex + con', classes: ['barbarian'] },
       { type: 'baseAc', formula: '10 + dex + wis', classes: ['monk'] }
     ],
-    notes: ['Needs an armor-worn flag and an AC recompute hook; combatant AC is a static field today.']
+    notes: ['Wired into both attack-resolution AC sites via effectiveACFor; the sheet AC wins when higher. Skipped while the combatant wears equipped armor or has default stats.']
   };
 
   // Weapon Mastery (L1, grows at 4/10/16): mastery properties on chosen
