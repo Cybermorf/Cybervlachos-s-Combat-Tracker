@@ -1872,6 +1872,39 @@ function requestMapVideoFromPeers() {
     toast('Roster exported (' + payload.party.length + ' party, ' + payload.villains.length + ' villains)');
   }
 
+  // Foundry VTT (dnd5e) export — a bare array of actor documents, which
+  // Foundry's Import Data dialog / Actor.create accepts directly.
+  function exportFoundryRoster() {
+    const c = getActive();
+    if (!c) { toast('No workspace'); return; }
+    if (!window.VTT) { toast('VTT module unavailable'); return; }
+    const actors = window.VTT.buildFoundryExport(c.party, c.villains);
+    if (!actors.length) { toast('Nothing to export'); return; }
+    const blob = new Blob([JSON.stringify(actors, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = (c.name || 'roster').replace(/[^\w\-]+/g, '_') + '-foundry-actors.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast('Exported ' + actors.length + ' actors (Foundry dnd5e format)');
+  }
+
+  // Roll20 export — attribute maps for set() onto existing characters via
+  // the Campaign API (Roll20 has no character-create API).
+  function exportRoll20Roster() {
+    const c = getActive();
+    if (!c) { toast('No workspace'); return; }
+    if (!window.VTT) { toast('VTT module unavailable'); return; }
+    const payload = window.VTT.buildRoll20Export(c.party, c.villains, c.name);
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = (c.name || 'roster').replace(/[^\w\-]+/g, '_') + '-roll20.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast('Exported ' + payload.characters.length + ' characters (Roll20 format)');
+  }
+
   function importPartyRoster(file) {
     if (!file) return;
     ensureCombatWorkspace();
@@ -1886,6 +1919,18 @@ function requestMapVideoFromPeers() {
         if (data && data.format === 'DSC-roster-v1') {
           party = Array.isArray(data.party) ? data.party : [];
           villains = Array.isArray(data.villains) ? data.villains : [];
+        } else if (window.VTT && window.VTT.isFoundryList(data)) {
+          // Foundry VTT actor export (array of dnd5e actor documents)
+          const v = window.VTT.normalizeFoundryList(data);
+          party = v.party; villains = v.villains;
+        } else if (window.VTT && window.VTT.isFoundryActor(data)) {
+          // single Foundry dnd5e actor
+          const v = window.VTT.normalizeFoundry(data);
+          party = v.party; villains = v.villains;
+        } else if (window.VTT && window.VTT.isRoll20(data)) {
+          // Roll20 character (flat attribute bag; best-effort mapping)
+          const v = window.VTT.normalizeRoll20(data);
+          party = v.party; villains = v.villains;
         } else if (Array.isArray(data)) {
           // bare array of characters
           party = data;
@@ -4847,6 +4892,8 @@ function beginCombatantTurn(cb, ch) {
       inspiration: !!ch.inspiration,
       deathSaves: ch.deathSaves && typeof ch.deathSaves === 'object' ? ch.deathSaves : { successes: 0, failures: 0 },
       conditions: Array.isArray(ch.conditions) ? ch.conditions : [],
+      tempHp: Number(ch.tempHp) || 0,
+      vulnerabilities: ch.vulnerabilities || '',
       attunement: Array.isArray(ch.attunement) ? ch.attunement : [],
       spellPrepMode: ch.spellPrepMode || 'known',
       preparedSpells: ch.preparedSpells || '',
@@ -6716,7 +6763,12 @@ const FEATURE_SECTION = {
     const expBtn = document.querySelector('#roster-export-btn');
     if (expBtn && !expBtn.dataset.wired) {
       expBtn.dataset.wired = '1';
-      expBtn.addEventListener('click', function() { exportPartyRoster(); });
+      expBtn.addEventListener('click', function() {
+        const fmt = (document.querySelector('#roster-export-format') || {}).value || 'dsc';
+        if (fmt === 'foundry') exportFoundryRoster();
+        else if (fmt === 'roll20') exportRoll20Roster();
+        else exportPartyRoster();
+      });
     }
     const impBtn = document.querySelector('#roster-import-btn');
     const impFile = document.querySelector('#roster-import-file');
@@ -6914,12 +6966,16 @@ const FEATURE_SECTION = {
       legendaryActionsUsed: (n.legendaryActionsUsed != null ? n.legendaryActionsUsed : ch.legendaryActionsUsed) || 0,
       resistances: n.resistances || '',
       immunities: n.immunities || '',
+      // VTT import (Foundry traits dv) feeds this — applyDamageTypeModifiers
+      // reads it alongside resistances/immunities.
+      vulnerabilities: n.vulnerabilities || ch.vulnerabilities || '',
       // Feats for mechanical resolution (featMechanicsFor). Prefer the normalized
       // character, fall back to the raw roster entry — normalizeCharacter has
       // historically dropped fields.
       feats: (Array.isArray(n.feats) && n.feats.length ? n.feats : (Array.isArray(ch.feats) ? ch.feats : [])),
       speed: n.speed || '30 ft.',
-      tempHp: 0,
+      // VTT import carries temp HP (Foundry hp.temp); default 0 otherwise.
+      tempHp: Number(n.tempHp != null ? n.tempHp : ch.tempHp) || 0,
       concentrating: false,
       combatLog: []
     };
