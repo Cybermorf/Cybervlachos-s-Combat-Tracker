@@ -1110,7 +1110,7 @@
         bonusUsed: false,
         reactionUsed: !!opts.reactionUsed,
         opportunityAttackReady: false,
-        turnPhase: 'ready',
+        turnPhase: opts.turnPhase || 'ready',
         speed: opts.speed || 30,
         resistances: opts.resistances || '',
         immunities: '',
@@ -1399,6 +1399,48 @@
         raTargetAdv === true && raCleanAdv === false,
         'barb2 ' + raBarb2 + '/barb1 ' + raBarb1 + '/fighter ' + raFighter + '/multiclass ' + raMulti + ' (want true/false/false/true) · ' +
         'reckless target adv ' + raTargetAdv + '/clean ' + raCleanAdv + ' (want true/false)');
+
+      // 17) Feat-engine hooks (2026-12-28): GWM dice remap, Savage Attacker
+      // rerolls (2014 + 2024), Heavy Armor Master reduction, Dual Wielder
+      // AC bonus, Sentinel / Polearm Master / Charger registry effects,
+      // bonus-action economy, and the Sentinel speedZero flag.
+      var gwmDmg = { total: 11, detail: '5+6', faces: [{ sides: 6, value: 1 }, { sides: 6, value: 2 }], expr: '2d6' };
+      var gwmNote = featDamageDiceAdjustFor(gwmDmg, mkSandbox('Feat GWM', 'party', { feats: ['great-weapon-fighting'] }), { gwmOn: true, crit: false, expr: '2d6' });
+      var gwmOk = gwmDmg.total === 14 && gwmDmg.faces.every(function (f) { return f.value === 3; }) && gwmNote.indexOf('GWM') !== -1;
+      var sa24Dmg = { total: 7, detail: '3+4', faces: [{ sides: 6, value: 3 }, { sides: 6, value: 4 }], expr: '2d6' };
+      var sa24Cb = mkSandbox('Feat SA24', 'party', { feats: ['savage-attacker-2024'] });
+      var sa24Note = featDamageDiceAdjustFor(sa24Dmg, sa24Cb, { gwmOn: false, crit: false, expr: '2d6' });
+      var sa24Ok = sa24Cb.savageAttackUsed === true && sa24Dmg.faces.length === 2 && sa24Note.indexOf('Savage Attacker') !== -1;
+      var sa14Dmg = { total: 7, detail: '3+4', faces: [{ sides: 6, value: 3 }, { sides: 6, value: 4 }], expr: '2d6' };
+      var sa14Note = featDamageDiceAdjustFor(sa14Dmg, mkSandbox('Feat SA14', 'party', { feats: ['savage-attacker'] }), { gwmOn: false, crit: false, expr: '2d6' });
+      var sa14Ok = sa14Note.indexOf('rerolled') !== -1 && sa14Dmg.total === 7 - 3 + sa14Dmg.faces[0].value;
+      var hamTgt = { id: 'ham-t', name: 'HAM Tgt', side: 'enemy', ac: 15, hp: 30, hpMax: 30, inventory: [{ name: 'Plate', category: 'armor', equipped: true, armorType: 'heavy' }] };
+      var hamNoFeat = computeAppliedDamage(12, hamTgt, { dmgType: 'piercing' });
+      hamTgt.feats = ['heavy-armor-master'];
+      var hamFeat = computeAppliedDamage(12, hamTgt, { dmgType: 'piercing' });
+      var hamFire = computeAppliedDamage(12, hamTgt, { dmgType: 'fire' });
+      var hamOk = hamNoFeat === 12 && hamFeat === 9 && hamFire === 12;
+      var dwOnAc = featDualWieldBonusFor(mkSandbox('Feat DW', 'party', { feats: ['dual-wielder'] }), true);
+      var dwOffAc = featDualWieldBonusFor(mkSandbox('Feat DW2', 'party', { feats: ['dual-wielder'] }), false);
+      var dwNoFeatAc = featDualWieldBonusFor(mkSandbox('Feat DW3', 'party', { feats: [] }), true);
+      var dwOk = dwOnAc === 1 && dwOffAc === 0 && dwNoFeatAc === 0;
+      var sentOk = featHasEffect(mkSandbox('Feat Sent', 'party', { feats: ['sentinel'] }), 'oaSpeedZero') &&
+        featHasEffect(mkSandbox('Feat Sent2', 'party', { feats: ['sentinel'] }), 'oaOnDisengage') &&
+        featHasEffect(mkSandbox('Feat Sent3', 'party', { feats: ['sentinel'] }), 'reactionAttackAgainstAttacker');
+      var pmaOk = featHasEffect(mkSandbox('Feat PMA', 'party', { feats: ['polearm-master'] }), 'bonusActionAttack') &&
+        featHasEffect(mkSandbox('Feat PMA2', 'party', { feats: ['polearm-master'] }), 'oaOnEnterReach');
+      var chgOk = featHasEffect(mkSandbox('Feat Chg', 'party', { feats: ['charger'] }), 'bonusActionAttackOrShove');
+      var econCb = mkSandbox('Feat Econ', 'party', { turnPhase: 'active' });
+      var econ1 = spendBonusActionForCombatant(econCb, 'charger-attack', 'Charger bonus attack (+5 damage)');
+      var econ2 = spendBonusActionForCombatant(econCb, 'charger-shove', 'Charger bonus shove (+10 ft)');
+      var econOk = econ1 === true && econ2 === false && econCb.bonusUsed === true && econCb.bonusActionsUsed['charger-attack'] === true;
+      var szCb = mkSandbox('Feat SZ', 'party', { speed: 30 });
+      var szOk1 = effectiveSpeedFor(szCb) === 30;
+      szCb.speedZero = true;
+      var szOk2 = effectiveSpeedFor(szCb) === 0;
+      add('Feat engine hooks (GWM/SA/HAM/DW/Sentinel/PMA/Charger)',
+        gwmOk && sa24Ok && sa14Ok && hamOk && dwOk && sentOk && pmaOk && chgOk && econOk && szOk1 && szOk2,
+        'gwm ' + gwmOk + '/sa24 ' + sa24Ok + '/sa14 ' + sa14Ok + '/ham ' + hamOk + '/dw ' + dwOk + '/sentinel ' + sentOk + '/pma ' + pmaOk + '/charger ' + chgOk + '/economy ' + econOk + '/speedZero ' + (szOk1 && szOk2));
 
       // Clean up the sessionStorage keys this run created
       try {
@@ -3109,6 +3151,9 @@ function requestMapVideoFromPeers() {
           if (!other || String(other.id) === mv.id) return;
           if (other.hp != null && other.hp !== '' && Number(other.hp) <= 0) return;
           if (other.reactionUsed) return;
+          // Disengage ends the OA trigger — unless the holder has Sentinel
+          // (oaOnDisengage), whose reaction attack still fires on the move.
+          if (mover.disengage && !featHasEffect(other, 'oaOnDisengage')) return;
           // Hostile OR unknown sides (still prompt — DM can dismiss)
           var hs = hostile(other.side, mover.side);
           if (!hs && team(other.side) === 'other' && team(mover.side) === 'other') hs = true;
@@ -3120,7 +3165,11 @@ function requestMapVideoFromPeers() {
           // Left reach OR was adjacent and moved at least 1 cell away
           var leftReach = (dFrom <= reachPx && dTo > reachPx);
           var wasCloseMoved = (dFrom <= reachPx && Math.hypot(mv.tx - mv.fx, mv.ty - mv.fy) >= g * 0.9 && dTo >= dFrom + g * 0.5);
-          if (leftReach || wasCloseMoved) {
+          // Polearm Master (2014): entering the holder's reach with a reach
+          // weapon also triggers an opportunity attack (the opposite-end
+          // bonus attack is the economy half; this is the trigger half).
+          var enteredReach = (dFrom > reachPx && dTo <= reachPx && featHasEffect(other, 'oaOnEnterReach'));
+          if (leftReach || wasCloseMoved || enteredReach) {
             try { offerOpportunityAttackPrompt(other, mover); } catch (err) { console.warn(err); }
           }
         });
@@ -3154,6 +3203,75 @@ function offerOpportunityAttackPrompt(attacker, mover) {
       el.remove();
     };
     el.querySelector('[data-oa="skip"]').onclick = function() { el.remove(); };
+    setTimeout(function() { try { if (el.parentNode) el.remove(); } catch (e) {} }, 15000);
+  }
+
+  /** Sentinel (2014) reaction attack: when a creature without Sentinel attacks
+   *  a target within 5 ft of a holder, the holder may spend their reaction to
+   *  attack the attacker. Offered via floating prompt — map proximity (5 ft =
+   *  1 cell) when tokens exist; without tokens every eligible holder is
+   *  offered and the DM dismisses what doesn't apply. */
+  function offerSentinelReactionPrompt(attacker, victim) {
+    if (!attacker || !victim) return;
+    if (typeof featHasEffect !== 'function') return;
+    // The feat doesn't apply to targets that themselves have Sentinel
+    if (featHasEffect(victim, 'reactionAttackAgainstAttacker')) return;
+    try {
+      var c = typeof getActive === 'function' ? getActive() : null;
+      var combat = c && typeof getCombat === 'function' ? getCombat(c) : null;
+      var list = (combat && combat.combatants) || [];
+      var holders = list.filter(function (x) {
+        return x && String(x.id) !== String(attacker.id) && String(x.id) !== String(victim.id) &&
+          Number(x.hp || 0) > 0 && !x.reactionUsed &&
+          featHasEffect(x, 'reactionAttackAgainstAttacker');
+      });
+      if (!holders.length) return;
+      // 5-ft proximity when a map with tokens is loaded (5 ft = 1 cell)
+      var map = typeof getCombatMap === 'function' ? getCombatMap() : null;
+      if (map && map.tokens && Object.keys(map.tokens).length) {
+        var g = Number(map.gridSize) || 70;
+        var ap = map.tokens[String(attacker.id)] || map.tokens[attacker.id];
+        if (ap && ap.x != null) {
+          holders = holders.filter(function (h) {
+            var hp2 = map.tokens[String(h.id)] || map.tokens[h.id];
+            return hp2 && hp2.x != null && Math.hypot(hp2.x - ap.x, hp2.y - ap.y) <= g;
+          });
+          if (!holders.length) return;
+        }
+      }
+      window.__sentinelPromptAt = window.__sentinelPromptAt || {};
+      holders.forEach(function (h) {
+        var key = String(h.id) + '>' + String(attacker.id);
+        if (window.__sentinelPromptAt[key] && Date.now() - window.__sentinelPromptAt[key] < 1000) return;
+        window.__sentinelPromptAt[key] = Date.now();
+        offerSentinelPromptFor(h, attacker, victim);
+      });
+    } catch (e) { console.warn('sentinel prompt', e); }
+  }
+
+  function offerSentinelPromptFor(holder, attacker, victim) {
+    var hName = holder.name || 'Sentinel holder';
+    var aName = attacker.name || 'attacker';
+    var vName = victim.name || 'target';
+    try { toast('Sentinel: ' + hName + ' may attack ' + aName + ' (reaction)'); } catch (e) {}
+    try { appendSharedCombatLog(hName + ' may attack ' + aName + ' with their Reaction (Sentinel)'); } catch (e) {}
+    var id = 'sentinel-prompt-' + String(holder.id).replace(/\W/g, '');
+    var old = document.getElementById(id);
+    if (old) old.remove();
+    var el = document.createElement('div');
+    el.id = id;
+    el.style.cssText = 'position:fixed;bottom:1.25rem;left:50%;transform:translateX(-50%);z-index:99999;background:#0e1c16;border:1px solid #c45;border-radius:8px;padding:0.65rem 0.9rem;display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;box-shadow:0 8px 24px rgba(0,0,0,0.45);color:#efe6d6;font-size:0.9rem;max-width:92vw;';
+    el.innerHTML = '<span><strong>' + (typeof escapeHtml === 'function' ? escapeHtml(hName) : hName) + '</strong> may attack <strong>' +
+      (typeof escapeHtml === 'function' ? escapeHtml(aName) : aName) + '</strong> (they attacked <strong>' +
+      (typeof escapeHtml === 'function' ? escapeHtml(vName) : vName) + '</strong>)</span>' +
+      '<button type="button" class="btn primary btn-tiny" data-sentinel="use">Use reaction</button>' +
+      '<button type="button" class="btn ghost btn-tiny" data-sentinel="skip">Skip</button>';
+    document.body.appendChild(el);
+    el.querySelector('[data-sentinel="use"]').onclick = function() {
+      try { grantOpportunityAttack(holder, attacker, window.__combatDetailPanel || document); } catch (e) { console.warn(e); }
+      el.remove();
+    };
+    el.querySelector('[data-sentinel="skip"]').onclick = function() { el.remove(); };
     setTimeout(function() { try { if (el.parentNode) el.remove(); } catch (e) {} }, 15000);
   }
 
@@ -3200,6 +3318,10 @@ function offerOpportunityAttackPrompt(attacker, mover) {
     attacker.opportunityAttackReady = true;
     attacker.legendaryActionReady = false; // don't mix
     try { sessionStorage.setItem('cyber_oa_' + String(attacker.id || attacker.name || ''), '1'); } catch (e) {}
+    // Sentinel: tag this OA so the damage path can tell "hit by a Sentinel
+    // holder's OA" from any other hit (consumed on hit, cleared on miss and
+    // at the holder's next turn start if never resolved).
+    try { window.__oaPendingHolderId = String(attacker.id || attacker.name || ''); } catch (e) {}
     try {
       var _cLive = getActive();
       var _combatLive = _cLive ? getCombat(_cLive) : null;
@@ -3602,6 +3724,9 @@ function beginCombatantTurn(cb, ch) {
     // Boon of Combat Prowess: Peerless Aim's once-per-turn miss→hit conversion
     // refreshes at the start of the holder's next turn.
     cb.peerlessAimUsed = false;
+    // Savage Attacker (2024): the once-per-turn double damage roll refreshes
+    // at the start of the holder's next turn.
+    cb.savageAttackUsed = false;
     // Weapon Mastery riders wielded by this combatant expire at the start of
     // its next turn: Sap's Disadvantage and Slow's −10 ft. clear here. (Vex is
     // consumed when the wielder attacks the creature, not swept.)
@@ -3614,7 +3739,13 @@ function beginCombatantTurn(cb, ch) {
           if (!other) return;
           if (other.sapDisFrom && String(other.sapDisFrom) === myKey) { other.sapDisPending = false; other.sapDisFrom = null; }
           if (other.speedDropFrom && String(other.speedDropFrom) === myKey) { other.speedDrop = 0; other.speedDropFrom = null; }
+          // Sentinel: "Speed 0 until the start of your next turn" — the flag
+          // set on an OA hit expires at the next turn start.
+          if (other.speedZero) { other.speedZero = false; }
         });
+        // A Sentinel OA grant that was never resolved (missed, or the damage
+        // never reached this path) must not tag a later unrelated hit.
+        if (window.__oaPendingHolderId && String(window.__oaPendingHolderId) === myKey) window.__oaPendingHolderId = null;
       }
     } catch (e) {}
     // Tick down timed conditions like "Poisoned (2)" → "Poisoned (1)"
@@ -7506,6 +7637,11 @@ const FEATURE_SECTION = {
         cb.peerlessAimUsed = true;
         peerlessNote = ' (Peerless Aim: miss → hit)';
       }
+      // A Sentinel OA that missed must not tag a later hit (the damage path
+      // consumes the tag only on a hit).
+      if (!hits && window.__oaPendingHolderId && String(window.__oaPendingHolderId) === String(cb && cb.id)) {
+        window.__oaPendingHolderId = null;
+      }
       const covNote = tgtCover > 0 ? (' (+' + tgtCover + ' cover)') : '';
       hitLine = hits ? (' · HIT vs AC ' + acVal + covNote + peerlessNote) : (' · MISS vs AC ' + acVal + covNote);
     } else {
@@ -7714,6 +7850,11 @@ const FEATURE_SECTION = {
       faces = faces.concat(dmg2.faces || []);
       dmg = { total: dmg.total + dmg2.total, detail: dmg.detail + ' + crit ' + dmg2.detail, faces: faces, expr: dmg.expr };
     }
+    // Great Weapon Fighting (2024) remaps damage dice 1s/2s to 3s, and Savage
+    // Attacker rerolls/re-rolls them — weapon context (two-handed melee for
+    // GWM, melee for SA) comes from the #cr-gwm checkbox / DM, since
+    // combatants don't model weapons in hand.
+    const diceAdjNote = featDamageDiceAdjustFor(dmg, cb, { gwmOn: gwmSharpshooterOn(null), crit: !!last.isCrit, expr: expr });
     const exprHasBonus = /[+-]\d+$/.test(String(expr).replace(/\s+/g, ''));
     let total = exprHasBonus ? dmg.total : (dmg.total + bonus);
     const gwmDmg = gwmSharpshooterOn(null); // Great Weapon Master / Sharpshooter: +10 damage
@@ -7735,7 +7876,7 @@ const FEATURE_SECTION = {
     total += osDmg;
     const halfBox = !!(document.getElementById('cr-half') && document.getElementById('cr-half').checked);
     const rollHtml = '<div><strong>' + (last.name || 'Attack') + '</strong> · Damage Roll' + (last.isCrit ? ' (CRIT)' : '') + ' · ' + (dmg.expr || expr) + '</div>'
-      + '<div>Damage: <strong>' + total + '</strong> <span class="muted">(' + dmg.detail + ')' + (gwmDmg ? ' + 10 GWM/SS' : '') + (rageDmg ? ' + ' + rageDmg + ' Rage' : '') + osNote + '</span></div>';
+      + '<div>Damage: <strong>' + total + '</strong> <span class="muted">(' + dmg.detail + ')' + (diceAdjNote ? ' · ' + diceAdjNote : '') + (gwmDmg ? ' + 10 GWM/SS' : '') + (rageDmg ? ' + ' + rageDmg + ' Rage' : '') + osNote + '</span></div>';
     try { window.__pendingDiceFaces = faces.length ? faces : null; } catch (e) {}
     try { if (typeof publishCombatRollResult === 'function') publishCombatRollResult(rollHtml, cb); } catch (e) {}
     window.__lastCombatRoll = Object.assign({}, last, { damage: total, heal: 0, hit: true, canDamage: true, applied: false });
@@ -7874,6 +8015,22 @@ const FEATURE_SECTION = {
             else console.warn('concentrationCheck missing');
           } catch (e) { console.warn('concentrationCheck', e); }
         }
+      }
+      // Sentinel (2014): a creature hit by a Sentinel holder's opportunity
+      // attack has its Speed 0 until the start of its next turn. The OA grant
+      // tags the holder (window.__oaPendingHolderId); consume it here on the
+      // hit so a later unrelated attack can't inherit it.
+      if (left > 0 && window.__oaPendingHolderId && String(window.__oaPendingHolderId) === String(cb && cb.id) &&
+          typeof featHasEffect === 'function' && featHasEffect(cb, 'oaSpeedZero')) {
+        target.speedZero = true;
+        window.__oaPendingHolderId = null;
+        try { appendSharedCombatLog((target.name || 'Target') + "'s Speed is 0 until the start of its next turn (Sentinel OA hit)"); } catch (e) {}
+      }
+      // Sentinel (2014) reaction attack: when a creature without Sentinel
+      // attacks someone else within reach of a holder, offer the holders a
+      // reaction attack against the attacker.
+      if (left > 0 && typeof offerSentinelReactionPrompt === 'function') {
+        try { offerSentinelReactionPrompt(cb, target); } catch (e) { console.warn('sentinel prompt', e); }
       }
       if (target.hp === 0) {
         target.deathSaves = target.deathSaves || { successes: 0, failures: 0 };
@@ -8170,6 +8327,15 @@ const FEATURE_SECTION = {
     if (target && target.vulnerabilities) {
       const v = Array.isArray(target.vulnerabilities) ? target.vulnerabilities.join(' ') : String(target.vulnerabilities);
       if (opts.dmgType && v.toLowerCase().includes(String(opts.dmgType).toLowerCase())) amt = amt * 2;
+    }
+    // Heavy Armor Master (2014): while wearing heavy armor, bludgeoning,
+    // piercing, and slashing damage from nonmagical attacks is reduced by 3.
+    // Flat cut lands after resistance/vulnerability multipliers; magic isn't
+    // tracked — the DM adjudicates those cases.
+    const ham = featEffectFor(target, 'damageReduce');
+    if (ham && wearingHeavyArmor(target) && opts.dmgType && Array.isArray(ham.types) &&
+        ham.types.some(t => String(t).toLowerCase() === String(opts.dmgType).toLowerCase())) {
+      amt = Math.max(0, amt - (Number(ham.value) || 3));
     }
     return Math.max(0, amt);
   }
@@ -8571,6 +8737,128 @@ const FEATURE_SECTION = {
     if (!e) return false;
     return String(e.ability || '').toLowerCase() === 'con';
   }
+  /** Damage-dice effects declared by this combatant's feats. Great Weapon
+   *  Fighting's remap and Savage Attacker's rerolls share the
+   *  damageDiceReroll type and are told apart by shape: `from`/`to` = treat-
+   *  as remap, `mode` = reroll variant. */
+  function featDamageDiceEffectsFor(cb) {
+    return featMechanicsFor(cb).filter(function (e) { return e && e.type === 'damageDiceReroll'; });
+  }
+  /** Great Weapon Fighting / Savage Attacker adjustments on a rolled damage
+   *  set (mutates dmg in place; returns a log note, '' when nothing changed).
+   *  - Great Weapon Fighting (2024): damage dice showing 1 or 2 are treated
+   *    as 3 — applied to every damage die, including critical sets. Weapon
+   *    context (two-handed/versatile melee) isn't modeled on combatants: the
+   *    #cr-gwm checkbox opts in and the DM confirms the weapon.
+   *  - Savage Attacker (2024): roll the weapon's damage dice twice and use
+   *    either roll — once per turn (cb.savageAttackUsed, reset at the holder's
+   *    turn start). Critical hits re-roll the doubled pool. Melee context is
+   *    DM-adjudicated.
+   *  - Savage Attacker (2014): reroll the lowest damage die and must use the
+   *    new result — once per damage roll, lowest die auto-picked. */
+  function featDamageDiceAdjustFor(dmg, cb, opts) {
+    if (!dmg || !cb || !Array.isArray(dmg.faces) || !dmg.faces.length) return '';
+    opts = opts || {};
+    const entries = featDamageDiceEffectsFor(cb);
+    let note = '';
+    const sumFaces = function (list) { return list.reduce(function (s, f) { return s + (Number(f.value) || 0); }, 0); };
+    // 1) Great Weapon Fighting: remap 1s/2s → 3
+    const gwm = entries.find(function (e) { return e && Array.isArray(e.from) && e.to != null; });
+    if (gwm && opts.gwmOn) {
+      const from = gwm.from.map(function (v) { return Number(v); });
+      const to = Number(gwm.to);
+      const before = sumFaces(dmg.faces);
+      let changed = 0;
+      dmg.faces.forEach(function (f) {
+        if (from.indexOf(Number(f.value)) !== -1) { f.value = to; changed++; }
+      });
+      if (changed > 0) {
+        dmg.total = dmg.total - before + sumFaces(dmg.faces);
+        note = 'GWM: ' + changed + ' die' + (changed > 1 ? 's' : '') + ' treated ' + from.join('/') + ' → ' + to;
+      }
+    }
+    // 2) Savage Attacker (2024): double roll, keep the better, once per turn
+    const sa24 = entries.find(function (e) { return e && e.mode === 'reroll-once-per-turn'; });
+    if (sa24 && !cb.savageAttackUsed) {
+      const sets = opts.crit ? 2 : 1;
+      const diceOnly = String(opts.expr || dmg.expr || '').replace(/\s+/g, '').replace(/[+-]\d+$/, '');
+      const cand = [];
+      let candSum = 0;
+      for (let i = 0; i < sets; i++) {
+        const roll = rollDieExpr(diceOnly || dmg.expr || '1d8');
+        roll.faces.forEach(function (f) { cand.push(f); });
+        candSum += roll.faces.reduce(function (s, f) { return s + Number(f.value); }, 0);
+      }
+      // GWM remap applies to the candidate dice as well
+      if (gwm && opts.gwmOn) {
+        const from2 = gwm.from.map(function (v) { return Number(v); });
+        cand.forEach(function (f) { if (from2.indexOf(Number(f.value)) !== -1) f.value = Number(gwm.to); });
+        candSum = sumFaces(cand);
+      }
+      const curSum = sumFaces(dmg.faces);
+      const curDetail = dmg.faces.map(function (f) { return f.value; }).join('+');
+      const candDetail = cand.map(function (f) { return f.value; }).join('+');
+      if (candSum > curSum) {
+        dmg.faces = cand;
+        dmg.total = dmg.total - curSum + candSum;
+        note = (note ? note + ' · ' : '') + 'Savage Attacker: [' + curDetail + '] vs [' + candDetail + '] — kept [' + candDetail + ']';
+      } else {
+        note = (note ? note + ' · ' : '') + 'Savage Attacker: [' + curDetail + '] vs [' + candDetail + '] — kept [' + curDetail + ']';
+      }
+      cb.savageAttackUsed = true;
+    }
+    // 3) Savage Attacker (2014): reroll the lowest damage die, must use the
+    //    new result (once per damage roll)
+    const sa14 = entries.find(function (e) { return e && e.mode === 'reroll-one-die'; });
+    if (sa14) {
+      let lowIdx = 0;
+      for (let i = 1; i < dmg.faces.length; i++) {
+        if (Number(dmg.faces[i].value) < Number(dmg.faces[lowIdx].value)) lowIdx = i;
+      }
+      const oldVal = Number(dmg.faces[lowIdx].value);
+      const sides = Number(dmg.faces[lowIdx].sides) || Number(dmg.sides) || 6;
+      const newVal = typeof rollFairDie === 'function' ? rollFairDie(sides) : (1 + Math.floor(Math.random() * sides));
+      const before = sumFaces(dmg.faces);
+      dmg.faces[lowIdx].value = newVal;
+      dmg.total = dmg.total - before + sumFaces(dmg.faces);
+      note = (note ? note + ' · ' : '') + 'Savage Attacker: rerolled ' + oldVal + ' → ' + newVal + ' (must use new result)';
+    }
+    return note;
+  }
+  /** Dual Wielder (2014): +1 AC while wielding two weapons (one in each hand).
+   *  The stance isn't modeled on combatants — the #cr-dw roll-panel checkbox
+   *  supplies it (weapon context is DM-adjudicated, same pattern as #cr-gwm).
+   *  dwOn overrides the DOM read for tests. */
+  function featDualWieldBonusFor(cb, dwOn) {
+    const e = featEffectFor(cb, 'acBonus', 'dual-wielding');
+    if (!e) return 0;
+    const on = dwOn != null ? !!dwOn : dualWieldingOn();
+    if (!on) return 0;
+    return Math.max(0, Number(e.value) || 1);
+  }
+  /** #cr-dw checkbox state (the roll panel is the only place the stance is
+   *  toggled; document-level read so every AC path sees it). */
+  function dualWieldingOn() {
+    try {
+      var el = document.getElementById('cr-dw');
+      return !!(el && el.checked);
+    } catch (e) { return false; }
+  }
+  /** Spend a combatant's Bonus action for a feat/equipment option (id-keyed
+   *  in cb.bonusActionsUsed, same economy as the bonus-action list toggles).
+   *  Returns false when the turn isn't active or the Bonus action is spent. */
+  function spendBonusActionForCombatant(cb, spendId, label) {
+    if (!cb) return false;
+    if ((cb.turnPhase || 'ready') !== 'active') return false;
+    if (cb.bonusUsed) return false;
+    cb.bonusUsed = true;
+    if (!cb.bonusActionsUsed || typeof cb.bonusActionsUsed !== 'object') cb.bonusActionsUsed = {};
+    cb.bonusActionsUsed[String(spendId)] = true;
+    cb.lastAction = label || String(spendId);
+    try { if (typeof persistTurnEconomy === 'function') persistTurnEconomy(cb); } catch (e) {}
+    try { appendSharedCombatLog((cb.name || 'Combatant') + ' uses Bonus action: ' + (label || String(spendId))); } catch (e) {}
+    return true;
+  }
 
   /** Level the combatant has in a named class. Uses the per-class levels
    *  list (normalizeClassLevels) when present — so multiclass characters
@@ -8697,7 +8985,8 @@ const FEATURE_SECTION = {
   function effectiveACFor(cb) {
     var sheet = Number(cb && cb.ac) || 0;
     var defBonus = featDefenseBonusFor(cb); // Defense: +1 AC while wearing armor
-    if (sheet > 0 && defBonus > 0) return sheet + defBonus;
+    var dwBonus = featDualWieldBonusFor(cb); // Dual Wielder: +1 AC while dual wielding (#cr-dw)
+    if (sheet > 0 && (defBonus + dwBonus) > 0) return sheet + defBonus + dwBonus;
     var m = classFeatureEntryFor(cb, 'baseAc');
     if (!m || !m.effect || !m.effect.formula) return sheet;
     if (wearingAnyArmor(cb)) return sheet; // armored: the sheet AC is armor-based
@@ -8728,7 +9017,8 @@ const FEATURE_SECTION = {
     const base = (typeof parseSpeed === 'function' ? parseSpeed(cb && cb.speed) : (Number(cb && cb.speed) || 30)) || 0;
     if (combatantHasCondition(cb, 'grappled') || combatantHasCondition(cb, 'restrained') ||
         combatantHasCondition(cb, 'paralyzed') || combatantHasCondition(cb, 'petrified') ||
-        combatantHasCondition(cb, 'stunned') || combatantHasCondition(cb, 'unconscious')) return 0;
+        combatantHasCondition(cb, 'stunned') || combatantHasCondition(cb, 'unconscious') ||
+        (cb && cb.speedZero)) return 0; // Sentinel OA hit: Speed 0 until turn start
     // Exhaustion ladder: level 2 halves speed, level 5 reduces it to 0
     const exh = exhaustionLevelFor(cb);
     if (exh >= 5) return 0;
@@ -10435,6 +10725,9 @@ const FEATURE_SECTION = {
             <button type="button" class="btn secondary" id="cr-roll-dmg" disabled title="Roll damage only after a hit">Damage Roll</button>
             <button type="button" class="btn secondary" id="cr-roll-save">Save DC check</button>
             <button type="button" class="btn secondary" id="cr-roll-test" title="Ability check or skill check (d20 Test, 2024 SRD)">d20 Test</button>
+            <button type="button" class="btn secondary" id="cr-pma" title="Polearm Master bonus-action attack with a quarterstaff, spear, or halberd/pike — weapon qualification is DM-adjudicated; spends your Bonus action">PMA 1d4</button>
+            <button type="button" class="btn secondary" id="cr-charger-atk" title="Charger bonus-action attack after moving at least 10 feet — movement gate is DM-adjudicated; spends your Bonus action for +5 damage">Charger +5</button>
+            <button type="button" class="btn secondary" id="cr-charger-shove" title="Charger bonus-action shove after moving at least 10 feet: the target is shoved 10 extra feet — spends your Bonus action; DM resolves the Athletics contest">Charger shove</button>
           </div>
           <div class="field" style="margin-top:0.35rem">
             <label>Save DC (for save roll; target number for d20 Test)</label>
@@ -10462,6 +10755,7 @@ const FEATURE_SECTION = {
             <button type="button" class="btn secondary btn-tiny" id="cr-copy-roll">Copy</button>
             <label class="checkbox-row" style="margin:0"><input type="checkbox" id="cr-force-crit" /> Force crit</label>
             <label class="checkbox-row" style="margin:0" title="Great Weapon Master / Sharpshooter: −5 to attack rolls, +10 damage on a hit"><input type="checkbox" id="cr-gwm" /> GWM/SS −5/+10</label>
+            <label class="checkbox-row" style="margin:0" title="Dual Wielder: +1 AC while wielding two weapons — weapon stance is DM-adjudicated; the tracker reads this flag for AC"><input type="checkbox" id="cr-dw" /> DW +1 AC</label>
             <label class="checkbox-row" style="margin:0" title="Reckless Attack (Barbarian 2): advantage on your attack rolls until the start of your next turn — but attack rolls against you have advantage during that time"><input type="checkbox" id="cr-reckless" /> Reckless</label>
             ${weaponMasterySelectHtmlFor(cb)}
           </div>
@@ -10771,6 +11065,11 @@ const FEATURE_SECTION = {
           cb.peerlessAimUsed = true;
           peerlessNote = ' (Peerless Aim: miss → hit)';
         }
+        // A Sentinel OA that missed must not tag a later hit (the damage path
+        // consumes the tag only on a hit).
+        if (!hits && window.__oaPendingHolderId && String(window.__oaPendingHolderId) === String(cb && cb.id)) {
+          window.__oaPendingHolderId = null;
+        }
         const covNote = tgtCover > 0 ? ` (+${tgtCover} cover)` : '';
         hitLine = hits ? ` · <strong style="color:#8d8">HIT</strong> vs AC ${acVal}${covNote}${peerlessNote}` : ` · <strong style="color:#c66">MISS</strong> vs AC ${acVal}${covNote}`;
       } else {
@@ -10858,6 +11157,90 @@ const FEATURE_SECTION = {
     panel.querySelector('#cr-adv')?.addEventListener('change', function() {
       try { sessionStorage.setItem('cr_adv_mode', this.value || 'normal'); } catch (e) {}
     });
+    // Feat bonus-action attacks (Polearm Master / Charger): spend the Bonus
+    // action, roll attack + the feat's damage together, apply on a hit.
+    // Weapon qualification (PMA: quarterstaff/spear/halberd/pike) and
+    // Charger's 10-ft movement gate are DM-adjudicated — the buttons are
+    // offered to whoever holds the feat, same pattern as the #cr-gwm opt-in.
+    function featBonusActionAttackRoll(cb2, spec) {
+      if (!cb2) return false;
+      // Resolve the target before spending (a spent Bonus action must not fail)
+      let packs = getSelectedTargets();
+      if (!packs.length) {
+        const c2 = getActive();
+        const combat2 = c2 ? getCombat(c2) : null;
+        const list2 = (combat2 && combat2.combatants) || [];
+        let tIdx = -1;
+        if (combat2 && combat2.selectedIndex != null && combat2.selectedIndex >= 0) {
+          const cand = list2[combat2.selectedIndex];
+          if (cand && String(cand.id) !== String(cb2.id)) tIdx = combat2.selectedIndex;
+        }
+        if (tIdx < 0) tIdx = list2.findIndex(function (x) { const s = String((x && x.side) || '').toLowerCase(); return s === 'enemy' || s === 'villain' || s === 'enemies'; });
+        if (tIdx < 0) tIdx = list2.findIndex(function (x) { return x && String(x.id) !== String(cb2.id); });
+        if (tIdx >= 0 && list2[tIdx]) packs = [{ combat: combat2, idx: tIdx, target: list2[tIdx] }];
+      }
+      if (!packs.length) { toast('Select a target for the feat attack'); return false; }
+      if (!spendBonusActionForCombatant(cb2, spec.spendId, spec.label)) {
+        toast(cb2.bonusUsed ? 'Bonus action already used this turn' : 'Wait for the DM to advance to your turn');
+        return false;
+      }
+      const advEl = panel.querySelector('#cr-adv');
+      const advMode = advEl ? advEl.value : 'normal';
+      const hitBonus = parseInt(panel.querySelector('#cr-hit-bonus')?.value, 10) || 0;
+      const featAtkBonus = featAttackBonusFor(cb2, {});
+      const dmgExpr = spec.damage || panel.querySelector('#cr-dmg')?.value || '1d8';
+      const res = rollCombatAttack({
+        adv: advMode === 'adv' ? 'adv' : (advMode === 'dis' ? 'dis' : 'normal'),
+        hitBonus: hitBonus + featAtkBonus,
+        damage: dmgExpr,
+        dmgBonus: Number(spec.dmgBonus) || 0,
+        forceCrit: false
+      });
+      const acEl = panel.querySelector('#cr-ac');
+      const acVal = acEl && acEl.value !== '' ? parseInt(acEl.value, 10) : (typeof effectiveACFor === 'function' ? effectiveACFor(packs[0].target) : packs[0].target.ac);
+      let hitCount = 0;
+      packs.forEach(function (pack) {
+        const target = pack.target;
+        if (res.hitTotal >= acVal) {
+          hitCount++;
+          const amt = computeAppliedDamage(res.dmgTotal, target, { dmgType: spec.dmgType || '', source: cb2 });
+          let left = amt;
+          if (target.tempHp && Number(target.tempHp) > 0) {
+            const absorbed = Math.min(Number(target.tempHp), left);
+            target.tempHp = Number(target.tempHp) - absorbed;
+            left -= absorbed;
+          }
+          target.hp = Math.max(0, (target.hp || 0) - left);
+          try { appendSharedCombatLog((target.name || 'Target') + ' takes ' + amt + ' damage (' + (target.hp || 0) + ' HP) — ' + spec.label); } catch (e) {}
+        } else {
+          try { appendSharedCombatLog((target.name || 'Target') + ' — ' + spec.label + ' misses (' + res.hitTotal + ' vs AC ' + acVal + ')'); } catch (e) {}
+        }
+      });
+      const html = `<div><strong>${escapeHtml(cb2.name || 'Combatant')}</strong> · ${escapeHtml(spec.label)}</div>` +
+        `<div>Attack: <strong>${res.hitTotal}</strong> <span class="muted">(${escapeHtml(res.note)}${res.isCrit ? ' — crit' : ''})</span></div>` +
+        `<div>Damage: <strong>${res.dmgTotal}</strong> <span class="muted">(${escapeHtml(res.dmgDetail)})</span></div>` +
+        `<div class="muted small">Bonus action spent${hitCount ? '' : ' — attack missed'}</div>`;
+      try { publishCombatRollResult(html, cb2); } catch (e) {}
+      try { if (typeof save === 'function') save(); } catch (e) {}
+      try { applyRollAttackButtonState(panel, cb2); } catch (e) {}
+      toast((cb2.name || 'Combatant') + ': ' + spec.label + ' — Bonus action spent');
+      return true;
+    }
+    panel.querySelector('#cr-pma')?.addEventListener('click', () => {
+      featBonusActionAttackRoll(cb, { spendId: 'polearm-opposite-end', label: 'Polearm Master bonus attack (1d4)', damage: '1d4', dmgType: 'bludgeoning', dmgBonus: 0 });
+    });
+    panel.querySelector('#cr-charger-atk')?.addEventListener('click', () => {
+      featBonusActionAttackRoll(cb, { spendId: 'charger-attack', label: 'Charger bonus attack (+5 damage)', damage: panel.querySelector('#cr-dmg')?.value || '1d8', dmgType: '', dmgBonus: 5 });
+    });
+    panel.querySelector('#cr-charger-shove')?.addEventListener('click', () => {
+      if (!spendBonusActionForCombatant(cb, 'charger-shove', 'Charger bonus shove (+10 ft)')) {
+        toast(cb.bonusUsed ? 'Bonus action already used this turn' : 'Wait for the DM to advance to your turn');
+        return;
+      }
+      toast('Charger shove: target shoved 10 extra feet — DM resolves the Athletics contest');
+      try { if (typeof save === 'function') save(); } catch (e) {}
+      try { applyRollAttackButtonState(panel, cb); } catch (e) {}
+    });
     // cr-adv change persist
     panel.querySelector('#cr-roll-dmg')?.addEventListener('click', () => {
       if (window.__combatRollDelegated) return; // capture handler owns Damage Roll
@@ -10893,6 +11276,10 @@ const FEATURE_SECTION = {
         faces = faces.concat(dmg2.faces || []);
         dmg = { total: dmg.total + dmg2.total, detail: dmg.detail + ' + crit ' + dmg2.detail, faces: faces, expr: dmg.expr };
       }
+      // Great Weapon Fighting / Savage Attacker dice adjustments — weapon
+      // context comes from the #cr-gwm checkbox / DM (combatants don't model
+      // weapons in hand). See featDamageDiceAdjustFor for the rules comments.
+      const diceAdjNote = featDamageDiceAdjustFor(dmg, cb, { gwmOn: gwmSharpshooterOn(panel), crit: !!last.isCrit, expr: expr });
       // bonus is outside dice; do not add to die faces
       let total = dmg.total + (last.isCrit ? 0 : 0);
       // rollDieExpr already includes +bonus in total if present in expr; add field bonus once
@@ -10920,7 +11307,7 @@ const FEATURE_SECTION = {
       const previewHalf = halfBox ? Math.floor(total / 2) : total;
       const exprLabel = dmg.expr || expr;
       const rollHtml = `<div><strong>${escapeHtml(last.name || 'Attack')}</strong> · Damage Roll${last.isCrit ? ' (CRIT)' : ''} · ${escapeHtml(String(exprLabel))}</div>
-          <div>Damage: <strong>${total}</strong> <span class="muted">(${escapeHtml(dmg.detail)}${(!exprHasBonus && bonus) ? ((bonus >= 0 ? '+' : '') + bonus) : ''}${gwmDmg ? ' + 10 GWM/SS' : ''}${rageDmg ? ' + ' + rageDmg + ' Rage' : ''}${osNote})</span>${halfBox ? ' · half preview ' + previewHalf : ''}</div>`;
+          <div>Damage: <strong>${total}</strong> <span class="muted">(${escapeHtml(dmg.detail)}${(!exprHasBonus && bonus) ? ((bonus >= 0 ? '+' : '') + bonus) : ''}${gwmDmg ? ' + 10 GWM/SS' : ''}${rageDmg ? ' + ' + rageDmg + ' Rage' : ''}${osNote}${diceAdjNote ? ' · ' + diceAdjNote : ''})</span>${halfBox ? ' · half preview ' + previewHalf : ''}</div>`;
       // Prefer real die faces for animation (d6/d8/etc.), not a default d20
       try { window.__pendingDiceFaces = faces.length ? faces : null; } catch (e) {}
       showRollHtml(rollHtml); // publishCombatRollResult → playPopupDiceAnimation uses __pendingDiceFaces
@@ -11256,6 +11643,18 @@ const FEATURE_SECTION = {
           }
           if ((typeof isConcentratingCombatant === 'function' ? isConcentratingCombatant(target) : target.concentrating) && left > 0) {
             try { if (typeof concentrationCheck === 'function') concentrationCheck(target, left); } catch (e) { console.warn(e); }
+          }
+          // Sentinel (2014): consume the OA holder tag on a hit (Speed 0 until
+          // the target's next turn) and offer Sentinel holders a reaction
+          // attack — same gates as the global damage-apply path.
+          if (left > 0 && window.__oaPendingHolderId && String(window.__oaPendingHolderId) === String(cb && cb.id) &&
+              typeof featHasEffect === 'function' && featHasEffect(cb, 'oaSpeedZero')) {
+            target.speedZero = true;
+            window.__oaPendingHolderId = null;
+            try { appendSharedCombatLog((target.name || 'Target') + "'s Speed is 0 until the start of its next turn (Sentinel OA hit)"); } catch (e) {}
+          }
+          if (left > 0 && typeof offerSentinelReactionPrompt === 'function') {
+            try { offerSentinelReactionPrompt(cb, target); } catch (e) { console.warn('sentinel prompt', e); }
           }
           if (target.hp === 0) target.deathSaves = target.deathSaves || { successes: 0, failures: 0 };
           if (!target.combatLog) target.combatLog = [];

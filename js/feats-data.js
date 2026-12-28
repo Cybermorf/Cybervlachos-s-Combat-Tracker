@@ -222,7 +222,10 @@ window.FEAT_MECHANICS = {
   'savage-attacker': {
     edition: '2014',
     effects: [
-      { type: 'damageDiceReroll', mode: 'reroll-once-per-turn', when: 'melee' }
+      // 2014 text: reroll one of the attack's damage dice and must use the
+      // new result — once per damage roll, no per-turn cap (the cap belongs
+      // to the 2024 revision below).
+      { type: 'damageDiceReroll', mode: 'reroll-one-die', when: 'melee' }
     ]
   },
   'savage-attacker-2024': {
@@ -283,7 +286,10 @@ window.FEAT_MECHANICS = {
   'charger': {
     edition: '2014',
     effects: [
-      { type: 'bonusActionAttackOrShove', when: 'moved-10-plus', damage: '1d4' }
+      // Official text: bonus-action attack deals +5 damage, or the shove
+      // pushes the target 10 extra feet (the old 1d4 was a Polearm Master
+      // copy-paste).
+      { type: 'bonusActionAttackOrShove', when: 'moved-10-plus', bonusDamage: 5, shoveBonusFt: 10 }
     ]
   },
 
@@ -345,20 +351,20 @@ window.FEAT_MECHANICS = {
 // featMechanicsFor() resolves these entries today; the hooks come in follow-ups.
 window.FEAT_MECHANICS_NOTES = {
   'defense': 'Wired: +1 AC while wearing Light, Medium, or Heavy armor (official 2024 text; the 2014 rule was "not wearing heavy armor"). Applied in effectiveACFor via featDefenseBonusFor + wearingAnyArmor; combatants with no inventory data get nothing.',
-  'dual-wielder': 'Needs a dual-wielding flag (cb.dualWielding) before the +1 AC can be applied.',
-  'heavy-armor-master': 'Needs an armor flag plus a damage-type hook in applyDamageTypeModifiers.',
+  'dual-wielder': 'Wired: +1 AC while dual wielding. The stance is the #cr-dw roll-panel checkbox (weapon context is DM-adjudicated, same pattern as #cr-gwm); featDualWieldBonusFor folds it into effectiveACFor.',
+  'heavy-armor-master': 'Wired: −3 bludgeoning/piercing/slashing damage while wearing heavy armor (wearingHeavyArmor inventory gate). Applied in computeAppliedDamage (weapon paths, after resistance/vulnerability) and applyDamageTypeModifiers (spell/AoE paths carrying damageType); the weapon half-save queue passes damageType \'\' after the cut, so it never double-applies. Magic is not tracked — DM adjudicates.',
   'elemental-adept': 'Needs the chosen damage type stored per combatant (cb.meta.elementalAdeptType).',
   'war-caster': 'Wired: advantage on Constitution saves to maintain concentration. Applied at all three concentration roll sites (player popup, player-window NPC auto-roll, DM NPC auto-roll) via featConSaveAdvFor; the roll log and popup label it.',
   'shield-master': 'Needs a shield flag; the bonus-action shove and reaction no-damage need economy hooks.',
-  'great-weapon-fighting': 'Damage rolls do not know the weapon in hand yet; the 1s/2s→3s remap needs weapon context at the damage site.',
-  'savage-attacker': 'Needs a per-die damage UI (reroll-one-die affordance); faces are rolled in bulk today.',
+  'great-weapon-fighting': 'Wired: damage dice showing 1 or 2 are treated as 3 at both damage-roll sites (featDamageDiceAdjustFor), gated on the #cr-gwm weapon-context checkbox — two-handed/versatile melee is DM-adjudicated because combatants don\'t model the weapon in hand.',
+  'savage-attacker': 'Wired: the 2014 text rerolls the lowest damage die and must use the new result (per damage roll); the 2024 revision (savage-attacker-2024) rolls the weapon\'s damage dice twice and keeps the better roll, once per turn (cb.savageAttackUsed, reset at the holder\'s turn start). Melee context is DM-adjudicated; both editions auto-apply at the damage-roll sites and the DM can override.',
   'grappler': 'Needs grapple-source tracking (who grappled whom) before advantage can be granted.',
   'grappler-2024': 'Verify the 2024 revision against the official text once srd-5.2.1-feats-data.js lands.',
-  'sentinel': 'Opportunity-attack hooks (grantOpportunityAttack) need speed-zero / disengage / reaction-attack effects.',
-  'polearm-master': 'Bonus-action attack needs weapon context and an economy hook.',
+  'sentinel': 'Wired: a creature hit by the holder\'s opportunity attack gets Speed 0 until the start of its next turn (target.speedZero, swept in beginCombatantTurn; the OA grant tags window.__oaPendingHolderId, consumed on the hit and cleared on a miss). Disengage no longer suppresses the holder\'s OA prompt (oaOnDisengage in the map trigger). When a creature without Sentinel attacks a target within 5 ft of a holder, offerSentinelReactionPrompt offers the holders a reaction attack against the attacker (map proximity when tokens exist; DM adjudicates reach without).',
+  'polearm-master': 'Wired: the #cr-pma button spends the Bonus action (spendBonusActionForCombatant) and rolls the opposite-end attack — 1d4 bludgeoning, attack and damage in one roll, applied on a hit. Entering the holder\'s reach also triggers an OA prompt (oaOnEnterReach in the map trigger). Glaive/halberd/quarterstaff/spear qualification is DM-adjudicated.',
   'crossbow-expert': 'Loading property is not tracked per weapon; needs weapon context.',
   'tavern-brawler': 'Unarmed-strike damage and bonus-action grapple need weapon/action context.',
-  'charger': 'Bonus-action attack-or-shove needs movement tracking and weapon context.',
+  'charger': 'Wired: #cr-charger-atk spends the Bonus action for a +5-damage attack (weapon dice from #cr-dmg); #cr-charger-shove spends it for a +10 ft shove. Both via spendBonusActionForCombatant. The 10-ft-straight-move gate and weapon qualification are DM-adjudicated (registry: bonusDamage 5 / shoveBonusFt 10).',
   'lucky': 'Needs a luck-point resource on combatants plus a reroll affordance on every d20 roll.',
   'inspiring-leader': 'Needs a multi-target temp-HP grant action (10-minute activity).',
   'tough': 'Sheet-level: HP maximum math happens on level-up, not in combat.',
