@@ -1455,6 +1455,31 @@
         hpOk,
         'fighter20/con16 ' + hpF20 + '/fighter16+wizard4/con14 ' + hpMC + '/fighter25/con12 ' + hpEpic + '/fighter10+tough ' + hpTough + '/no-classes ' + hpNone + ' (want 160/127/150/80/null)');
 
+      // 19) Class-level editing mutation (2026-12-28): rows rebuild
+      // cb.classes, total level, primary class, and proficiency bonus;
+      // whitespace is trimmed, level 0 clamps to 1, and unnamed rows
+      // refuse the write so the modal stays open.
+      var clsCb = mkSandbox('Cls Edit', 'party', { class: 'Fighter', level: 5 });
+      var clsApplied = applyClassLevelsToCombatant(clsCb, [
+        { name: ' Fighter ', level: 5 },
+        { name: 'Wizard', level: 3, subclass: ' Evocation ' }
+      ]);
+      var clsOk1 = clsApplied === true &&
+        clsCb.classes.length === 2 &&
+        clsCb.classes[1].name === 'Wizard' &&
+        clsCb.classes[1].subclass === 'Evocation' &&
+        clsCb.level === 8 &&
+        clsCb.class === 'Fighter' &&
+        clsCb.profBonus === 3;
+      var clsCb2 = mkSandbox('Cls Edit2', 'party', {});
+      var clsOk2 = applyClassLevelsToCombatant(clsCb2, [{ name: '', level: 4 }]) === false && clsCb2.classes === null;
+      var clsCb3 = mkSandbox('Cls Edit3', 'party', { class: 'Barbarian', level: 5 });
+      var clsApplied3 = applyClassLevelsToCombatant(clsCb3, [{ name: 'Barbarian', level: 0 }]);
+      var clsOk3 = clsApplied3 === true && clsCb3.level === 1 && clsCb3.profBonus === 2;
+      add('Class-level editing mutation',
+        clsOk1 && clsOk2 && clsOk3,
+        'rows ' + clsOk1 + '/empty-refuse ' + clsOk2 + '/level0-clamp ' + clsOk3 + ' (want true/false/true)');
+
       // Clean up the sessionStorage keys this run created
       try {
         var regKeys = [];
@@ -6503,6 +6528,90 @@ function beginCombatantTurn(cb, ch) {
     return Math.max(1, Math.round(hp));
   }
 
+  /** Apply edited class rows to a combatant: rebuild cb.classes, the total
+   *  level, the primary class/subclass, and the proficiency bonus. Pure
+   *  mutation (no save/render), so the regression suite can test it.
+   *  Returns false when no named class rows remain — the caller keeps the
+   *  modal open instead of wiping the combatant's classes. */
+  function applyClassLevelsToCombatant(cb, rows) {
+    if (!cb) return false;
+    const clean = (Array.isArray(rows) ? rows : []).map(r => ({
+      name: String((r && r.name) || '').trim(),
+      level: clamp(parseInt(r && r.level, 10) || 1, 1, 60),
+      subclass: String((r && r.subclass) || '').trim()
+    })).filter(r => r.name);
+    if (!clean.length) return false;
+    cb.classes = clean;
+    const total = clean.reduce((s, r) => s + r.level, 0);
+    cb.level = total;
+    cb.class = clean[0].name;
+    cb.subclass = clean[0].subclass || '';
+    cb.profBonus = profBonusForTotalLevel(total);
+    return true;
+  }
+
+  /** Classes & Levels editor modal — one row per class (name + levels +
+   *  optional subclass), fed to applyClassLevelsToCombatant on confirm.
+   *  Rows live in the modal DOM, so the DM can add or drop rows freely;
+   *  at least one named class row is required to apply. */
+  function openClassesModal(cb) {
+    if (!cb) return;
+    const classes = (typeof getPhbClasses === 'function' ? getPhbClasses() : [])
+      .map(c => String(c.name || '').trim()).filter(Boolean);
+    const existing = normalizeClassLevels(cb).filter(c => c.name && (c.level || 0) > 0);
+    const selectHtml = (name) => {
+      const lower = String(name || '').trim().toLowerCase();
+      const opts = ['<option value="">— choose —</option>'].concat(classes.map(c =>
+        `<option value="${escapeAttr(c)}"${lower && c.toLowerCase() === lower ? ' selected' : ''}>${escapeHtml(c)}</option>`
+      ));
+      if (lower && !classes.some(c => c.toLowerCase() === lower)) {
+        opts.push(`<option value="${escapeAttr(String(name).trim())}" selected>${escapeHtml(String(name).trim())} (custom)</option>`);
+      }
+      return `<select class="m-class-select" style="flex:1;min-width:9rem">${opts.join('')}</select>`;
+    };
+    const rowHtml = (name, level, sub) => `
+      <div class="class-row" style="display:flex;gap:0.35rem;align-items:center;margin:0.35rem 0">
+        ${selectHtml(name)}
+        <input type="number" class="m-class-level" min="1" max="60" value="${clamp(parseInt(level, 10) || 1, 1, 60)}" style="width:4.5rem" title="Levels in this class" />
+        <input type="text" class="m-class-sub" value="${escapeAttr(String(sub || '').trim())}" placeholder="Subclass (optional)" style="width:9rem" />
+        <button type="button" class="btn ghost btn-tiny m-class-remove" title="Remove this row">✕</button>
+      </div>`;
+    const seed = existing.length ? existing : [{ name: '', level: 1, subclass: '' }];
+    openModal({
+      title: `Classes & Levels — ${cb.name}`,
+      bodyHtml: `
+        <div id="m-class-rows">${seed.map(r => rowHtml(r.name, r.level, r.subclass)).join('')}</div>
+        <button type="button" class="btn secondary btn-tiny" id="m-class-add">+ Add class row</button>
+        <div class="muted small" style="margin-top:0.3rem">
+          Total level drives class features, proficiency bonus, and the Set HP suggestion.
+        </div>`,
+      confirmText: 'Apply classes',
+      onConfirm: () => {
+        const rows = [];
+        document.querySelectorAll('#m-class-rows .class-row').forEach(row => {
+          const name = String(row.querySelector('.m-class-select')?.value || '').trim();
+          const level = parseInt(row.querySelector('.m-class-level')?.value, 10);
+          const sub = String(row.querySelector('.m-class-sub')?.value || '').trim();
+          if (name) rows.push({ name, level: isNaN(level) ? 1 : level, subclass: sub });
+        });
+        const applied = applyClassLevelsToCombatant(cb, rows);
+        if (!applied) {
+          if (typeof toast === 'function') toast('Add at least one class row');
+          return false;
+        }
+        const total = normalizeClassLevels(cb).reduce((s, c) => s + c.level, 0);
+        try { save(); } catch (e) {}
+        try { if (typeof broadcastVttState === 'function') broadcastVttState('classes-edit'); } catch (e) {}
+        try {
+          if (typeof softRefreshCombatDetail === 'function') softRefreshCombatDetail(cb);
+          else renderCombat();
+        } catch (e) { try { renderCombat(); } catch (e2) {} }
+        if (typeof toast === 'function') toast(`${cb.name}: level ${total}, PB +${cb.profBonus}`);
+        return true;
+      }
+    });
+  }
+
   /** Multiclass caster level for the combined spell slot table (PHB). */
   function multiclassCasterLevel(ch) {
     let total = 0;
@@ -10586,6 +10695,19 @@ const FEATURE_SECTION = {
               ${cb.speed ? `<span class="stat-chip">${escapeHtml(cb.speed)}</span>` : ''}
             </div>
           </div>
+          ${(() => {
+            const cls = normalizeClassLevels(cb).filter(c => c.name && (c.level || 0) > 0);
+            const total = cls.reduce((s, c) => s + c.level, 0);
+            const chips = cls.length
+              ? cls.map(c => `<span class="stat-chip">${escapeHtml(c.name)} ${c.level}${c.subclass ? ' (' + escapeHtml(c.subclass) + ')' : ''}</span>`).join('') +
+                `<span class="stat-chip">Total ${total} · PB +${Number(cb.profBonus) || profBonusForTotalLevel(total)}</span>`
+              : '<span class="muted small">No class levels set — add them to drive class features, PB, and HP suggestions.</span>';
+            return `<div class="detail-block">
+            <div class="detail-label">Classes &amp; Levels</div>
+            <div class="bestiary-stats">${chips}</div>
+            <button type="button" class="btn secondary btn-tiny" id="cd-class-edit">Edit classes</button>
+          </div>`;
+          })()}
           <div class="detail-block">
             <div class="detail-label">Quick HP</div>
             <div class="combat-qhp">
@@ -11603,6 +11725,9 @@ const FEATURE_SECTION = {
       try { save(); } catch (err) {}
       try { if (typeof broadcastVttState === 'function') broadcastVttState('concentrating-toggle'); } catch (err) {}
       try { if (typeof playerPersistAndSyncCombat === 'function' && isPlayerRole()) playerPersistAndSyncCombat(); } catch (err) {}
+    });
+    panel.querySelector('#cd-class-edit')?.addEventListener('click', () => {
+      try { openClassesModal(cb); } catch (e) { console.warn(e); if (typeof toast === 'function') toast('Class editor failed: ' + (e.message || e)); }
     });
     panel.querySelector('#cd-dmg')?.addEventListener('click', async () => {
       const amt = parseInt(prompt('Damage amount?', '5'), 10);
