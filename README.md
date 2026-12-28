@@ -57,6 +57,7 @@ Slots for that class are filled at the same time. Attack counts are not changed.
 - Roster JSON from the Toolkit or the Player Companion. A character that already exists is updated by its id.
 - Open5e v2 for spells, equipment, and creatures.
 - CritterDB import, plus `tools/critterdb-bulk-crawl.mjs` for a local bulk pull. The script skips duplicates.
+- VTT interop: export the party, villains, and bestiary to Foundry VTT (dnd5e actor JSON, which Foundry imports directly) or Roll20 (handout Markdown plus table JSON), and import Foundry or Roll20 JSON back in. Roll20 has no character-create API, so its mapping is best-effort.
 - The DSC bestiary ships with the app and can be added straight into the fight.
 
 ### Look
@@ -106,59 +107,46 @@ Static site. GitHub Pages serves the `main` branch.
 - **Exhaustion ladder.** Each combatant has an Exhaustion selector (0–6) beside the cover dropdown. Penalties stack per the PHB ladder and apply automatically: level 2 halves speed, level 3 gives disadvantage on attack rolls and saving throws (both the NPC auto-save path and the player half-save popup, with the level synced across clients), level 4 halves the HP maximum (restored when the level drops below 4), level 5 sets speed to 0, and level 6 marks the creature dead. Level 1's ability-check disadvantage applies to the Hide check; other ability checks are adjudicated by the DM outside the tracker.
 - **Hide rolls Stealth.** The Hide action now rolls a Stealth (Dexterity) check — with exhaustion disadvantage at level 1+ — against the highest Passive Wisdom (Perception) among enemies, logs the outcome, and only applies the hidden condition on a success. Making an attack reveals your position and ends the hidden condition.
 - **GWM/Sharpshooter, nonlethal, and surprise.** A "GWM/SS −5/+10" checkbox in the combat roll panel subtracts 5 from attack rolls and adds 10 to damage when checked. A "Nonlethal" checkbox drops a target reduced to 0 HP to 1 HP and unconscious instead of starting death saves. Surprise is handled end to end: mark a combatant Surprised in its detail panel, and it rolls initiative with disadvantage, grants attackers advantage against it, and skips its first turn once (clearing the flag so later turns are normal). The corrupted "Acid SplASh" spell entry is repaired.
+- **Weapon Mastery (2024 SRD).** Characters with the feature pick weapon
+  kinds in the combat roll panel, and the mastery properties resolve in
+  combat: Sap gives the target disadvantage on its next attack roll, Vex
+  gives the wielder advantage on its next attack, Slow cuts the target's
+  speed, and Topple forces a Constitution saving throw (DC 8 + the
+  attack's ability modifier + proficiency bonus) or the target falls
+  prone. The rest (Nick, Cleave, Push, and so on) are logged for the DM.
+  How many weapon kinds a character may take grows with class level.
+- **Epic Boons and a wider feat framework.** The 2024 Epic Boons (level
+  19+) are wired into the engine, and the feat registry now auto-applies
+  a wider set of effects than just Defense and War Caster: initiative and
+  surprise (Alert), attack bonuses (Archery), speed (Mobile),
+  see-invisible, +1 AC while armored (Defense), Constitution-save
+  advantage while concentrating (War Caster), miss-to-hit (Peerless Aim),
+  resistance-ignore (Overcome Defenses), and bonus crit damage
+  (Overwhelming Strike). Class features resolve from the same registry —
+  Rage Damage, Fast Movement, Danger Sense, Unarmored Defense, and
+  Reckless Attack already apply.
+- **Multiclass to level 60.** Multiclass characters now run to level 60.
+  Class levels and the proficiency-bonus table extend past the old cap of
+  40 (the epic bonus caps at +12 through level 60), and per-class feature
+  gating keeps reading each class's own level, so Rage Damage and the
+  other per-class features scale correctly at epic levels.
+- **d20 Test rolls and critical callouts.** The combat roll panel has a
+  d20 Test button — an ability or skill check per the 2024 SRD — that
+  takes the save DC as its target number and supports advantage and
+  disadvantage, and a natural 20 or 1 anywhere in a roll pool is called
+  out in the combat log.
+- **VTT import/export.** The party, villains, and bestiary export to
+  Foundry VTT (dnd5e actor JSON, which Foundry imports directly) and to
+  Roll20 (handout Markdown plus table JSON), and Foundry or Roll20 JSON
+  imports back in. Roll20 has no character-create API, so its mapping is
+  best-effort.
 
-### Next
+### Remaining
 
-A rules audit on 2026-12-15 confirmed the tracker already enforces initiative, action economy, concentration, spell slots, half damage on saves, temp HP, death saves, legendary resistance and legendary actions, opportunity attacks, rests with resource recovery, damage resistances and immunities, cover on AC and Dex saves, and difficult terrain. Condition effects, critical hits, cover-on-saves, and the smaller rules gaps (exhaustion ladder, Hide check, GWM/Sharpshooter, nonlethal damage, surprise, and the corrupted spell name) have since been implemented — see Done. Nothing small is left; the next work is the larger projects under Later.
-
-### Later
-
-Larger projects; none of these is next. The feats and class-features
-project runs in the steps below; the multiclass project follows it, and
-the Dungeon Alchemist / Foundry / Roll20 sync stays last.
-
-**Mechanical resolution for feats and class features** — steps:
-
-1. **Framework — done.** `js/feats-data.js` declares each feat's mechanical
-   effects and the engine resolves them: initiative bonus and surprise
-   immunity, ranged attack bonus, speed bonus, see-invisible, +1 AC while
-   wearing armor (Defense, 2024), and advantage on Constitution saves to
-   maintain concentration (War Caster) all apply automatically.
-2. **Official data — done.** The 17 SRD 5.2.1 (2024) feats are merged into
-   the library with 2024/2014 collision handling, and
-   `data/srd-5.2.1-classes.json` records all 12 classes with level-gated
-   feature text.
-3. **Class features — started.** `js/class-features-data.js` mirrors the
-   feat registry for class features, resolved from each combatant's class
-   and level — per-class levels when a character is multiclass, so Rage
-   Damage scales with Barbarian levels, not the total. Wired so far: Rage
-   Damage (+2/+3/+4 ladder on both damage rolls), Fast Movement (+10 speed
-   unless wearing Heavy armor), Danger Sense (advantage on Dex saves on
-   both the NPC auto-save and the player save popup), Unarmored
-   Defense (10 + Dex + Con for barbarians, 10 + Dex + Wis for monks —
-   raised at both attack-resolution AC sites when the character wears no
-   armor, never below the sheet AC), and Reckless Attack (a "Reckless"
-   checkbox in the combat roll panel grants the barbarian advantage on
-   attack rolls and gives attackers advantage against them until the
-   start of their next turn). Feral Instinct now correctly requires
-   Barbarian 7 (it fired at 5). Remaining: Weapon Mastery — it waits on
-   per-weapon tracking noted in the registry.
-4. **Feat hooks — partial.** Defense (+1 AC while wearing Light, Medium, or
-   Heavy armor) and War Caster (advantage on Constitution saves to maintain
-   concentration, on all three concentration roll sites) now apply. Still
-   deferred: damage-dice feats (Great Weapon Fighting, Savage Attacker),
-   the remaining armor-conditional hooks (Dual Wielder, Heavy Armor
-   Master), and reaction/economy feats (Sentinel, Polearm Master, Charger)
-   — each needs the engine hook listed in the registry notes.
-5. **Regression coverage.** Each batch extends the in-page regression
-   harness with sandbox combatants and asserted outcomes.
-
-- Multiclass characters up to level 60 — a character combining three
-  level-20 classes. Per-class levels already exist (`normalizeClassLevels`,
-  used for spell slots and now for class-feature gating, so Rage Damage
-  and other features read the level in the right class). What remains is
-  the level-60 range itself — class levels and the proficiency bonus
-  table clamp at 40 today — plus hit-point scaling past the epic table
-  and UI for editing per-class levels.
-
-- Live Dungeon Alchemist sync, and two-way import with Foundry VTT or Roll20.
+- Damage-dice feats (Great Weapon Fighting, Savage Attacker), the
+  armor-conditional hooks (Dual Wielder, Heavy Armor Master), and the
+  reaction/economy feats (Sentinel, Polearm Master, Charger) are declared
+  in the feat registry but not auto-applied yet; each still needs the
+  engine hook listed in the registry notes.
+- Multiclass epic hit-point scaling past the level-20 table, and UI for
+  editing per-class levels, are still to come.
