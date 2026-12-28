@@ -1442,6 +1442,19 @@
         gwmOk && sa24Ok && sa14Ok && hamOk && dwOk && sentOk && pmaOk && chgOk && econOk && szOk1 && szOk2,
         'gwm ' + gwmOk + '/sa24 ' + sa24Ok + '/sa14 ' + sa14Ok + '/ham ' + hamOk + '/dw ' + dwOk + '/sentinel ' + sentOk + '/pma ' + pmaOk + '/charger ' + chgOk + '/economy ' + econOk + '/speedZero ' + (szOk1 && szOk2));
 
+      // 18) Epic-aware HP estimation (2026-12-28): Fighter 20 baseline,
+      // multiclass Fighter/Wizard mix, epic levels past the level-20 table,
+      // Tough's hpMaxBonus effect, and the no-class null path.
+      var hpF20 = epicHpMaxFor(mkSandbox('HP F20', 'party', { class: 'Fighter', level: 20, con: 16 }));
+      var hpMC = epicHpMaxFor(mkSandbox('HP MC', 'party', { classes: [{ name: 'Fighter', level: 16 }, { name: 'Wizard', level: 4 }], con: 14 }));
+      var hpEpic = epicHpMaxFor(mkSandbox('HP Epic', 'party', { class: 'Fighter', level: 25, con: 12 }));
+      var hpTough = epicHpMaxFor(mkSandbox('HP Tough', 'party', { class: 'Fighter', level: 10, con: 13, feats: ['tough'] }));
+      var hpNone = epicHpMaxFor(mkSandbox('HP None', 'party', {}));
+      var hpOk = hpF20 === 160 && hpMC === 127 && hpEpic === 150 && hpTough === 80 && hpNone === null;
+      add('Epic HP scaling (multiclass past level 20)',
+        hpOk,
+        'fighter20/con16 ' + hpF20 + '/fighter16+wizard4/con14 ' + hpMC + '/fighter25/con12 ' + hpEpic + '/fighter10+tough ' + hpTough + '/no-classes ' + hpNone + ' (want 160/127/150/80/null)');
+
       // Clean up the sessionStorage keys this run created
       try {
         var regKeys = [];
@@ -6431,6 +6444,63 @@ function beginCombatantTurn(cb, ch) {
     if (lvl <= 40) return 10;
     if (lvl <= 48) return 11;
     return 12; // 49–60 epic cap (DM optional)
+  }
+
+  /** Average hit die value — stat-block convention: floor((sides + 1) / 2),
+   *  i.e. d6→3, d8→4, d10→5, d12→6. */
+  function avgHitDieSides(sides) {
+    const s = clamp(Number(sides) || 6, 2, 20);
+    return Math.floor((s + 1) / 2);
+  }
+
+  /** Hit die size for a class name — PHB_CLASSES carries the die for every
+   *  core and custom class; unknown names fall back to d8. */
+  function hitDieSidesForClass(name) {
+    const list = getPhbClasses();
+    const hit = String(name || '').trim().toLowerCase();
+    if (!hit) return 8;
+    for (const c of list) {
+      if (String(c.name || '').toLowerCase() === hit) {
+        const m = /^d?(\d+)$/.exec(String(c.hitDie || 'd8'));
+        return m ? Number(m[1]) : 8;
+      }
+    }
+    return 8;
+  }
+
+  /** Epic-aware HP-max estimate for a character, multiclass included.
+   *  PHB convention: level 1 is the character's highest hit die + CON mod,
+   *  and every later level adds that class's hit die + CON mod (average
+   *  roll). The multiclass rule lets the player choose the new class's die
+   *  or an older one's; this estimate assumes each class's own die for the
+   *  levels past its first — the standard builder reading — and uses
+   *  average rolls; the DM can reroll or override.
+   *  Epic levels 21–60 continue the same progression: the SRD has no
+   *  separate epic HP table, so this mirrors profBonusForTotalLevel's epic
+   *  extension and totalCharacterLevel's level-60 clamp. Tough (2014) adds
+   *  +2 HP per character level through the registry's hpMaxBonus effect
+   *  (the estimate assumes the feat was taken at level 1). */
+  function epicHpMaxFor(ch, conScore) {
+    if (!ch) return null;
+    const list = normalizeClassLevels(ch).filter(c => c.name && (c.level || 0) > 0);
+    if (!list.length) return null;
+    const con = Number(conScore != null ? conScore : (ch.con != null ? ch.con : 10));
+    const conMod = abilityMod(con);
+    let maxSides = 0;
+    list.forEach(c => { maxSides = Math.max(maxSides, hitDieSidesForClass(c.name)); });
+    if (maxSides <= 0) return null;
+    let hp = avgHitDieSides(maxSides) + conMod; // first level uses the highest die (average roll)
+    list.forEach(c => {
+      const sides = hitDieSidesForClass(c.name);
+      hp += Math.max(0, (c.level || 1) - 1) * (avgHitDieSides(sides) + conMod);
+    });
+    const tough = featEffectFor(ch, 'hpMaxBonus');
+    if (tough) {
+      const per = Number(tough.perLevel) || 2;
+      const total = list.reduce((s, c) => s + (c.level || 1), 0);
+      hp += per * Math.max(0, total);
+    }
+    return Math.max(1, Math.round(hp));
   }
 
   /** Multiclass caster level for the combined spell slot table (PHB). */
@@ -13598,7 +13668,31 @@ const FEATURE_SECTION = {
             <div class="form-row">
               <div class="field"><label>Current HP</label><input type="number" id="m-hp" value="${cb.hp}" /></div>
               <div class="field"><label>Max HP</label><input type="number" id="m-hpmax" value="${cb.hpMax}" /></div>
+            </div>
+            <div class="field">
+              <button type="button" class="btn secondary" id="m-hp-suggest">Suggest max from classes</button>
+              <span class="muted small" id="m-hp-suggest-note"></span>
             </div>`,
+          afterOpen: () => {
+            const btn = $('#m-hp-suggest');
+            const note = $('#m-hp-suggest-note');
+            if (!btn) return;
+            const est = epicHpMaxFor(cb);
+            if (est == null) {
+              btn.disabled = true;
+              if (note) note.textContent = 'No class levels on this combatant';
+              return;
+            }
+            btn.addEventListener('click', () => {
+              const hpMaxEl = $('#m-hpmax');
+              if (hpMaxEl) hpMaxEl.value = est;
+              if (note) {
+                const cls = normalizeClassLevels(cb).map(c => `${c.name || '?'} ${c.level}`).join(' / ');
+                const con = cb.con != null ? cb.con : '10 (default)';
+                note.textContent = `${est} HP from ${cls} · average hit dice + CON ${con}`;
+              }
+            });
+          },
           onConfirm: () => {
             cb.hp = parseInt($('#m-hp')?.value, 10) || 0;
             cb.hpMax = parseInt($('#m-hpmax')?.value, 10) || cb.hpMax;
