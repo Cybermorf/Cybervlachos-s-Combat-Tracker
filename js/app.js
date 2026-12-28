@@ -1093,6 +1093,7 @@
         cover: opts.cover || 0,
         exhLevel: opts.exhLevel || 0,
         surprised: !!opts.surprised,
+        recklessActive: !!opts.recklessActive,
         conditions: opts.conditions || '',
         legendary: !!opts.legendary,
         legendaryResist: opts.legendaryResist != null ? opts.legendaryResist : null,
@@ -1248,7 +1249,8 @@
       var spd5 = effectiveSpeedFor(exh5);
       var exhDis = getAttackModifiers(exh3, exh3t, {}).dis;
       var surAdv = getAttackModifiers(surA, surT, {}).adv;
-      var cleanAdv = getAttackModifiers(mkSandbox('REG Clean', 'party', {}), surT, {}).adv;
+      var cleanT = mkSandbox('REG CleanTarget', 'enemy', {});
+      var cleanAdv = getAttackModifiers(mkSandbox('REG Clean', 'party', {}), cleanT, {}).adv;
       add('Exhaustion ladder + surprise',
         exhaustionLevelFor(exh2) === 2 && spd2 === 15 && spd5 === 0 &&
         exhaustionRollDis(exh3) === true && exhaustionRollDis(exh2) === false &&
@@ -1375,10 +1377,10 @@
       var defNoAC = Number(effectiveACFor(defNone));
       var defUnarmAC = Number(effectiveACFor(defUnarm));
       var defDualAC = Number(effectiveACFor(defDual));
-      var wcYes = featConSaveAdvFor(mkSandbox('WC Yes', 'DM', { feats: ['war-caster'], con: 14 })) === true;
-      var wcNo = featConSaveAdvFor(mkSandbox('WC No', 'DM', { feats: ['alert'], con: 14 })) === false;
-      var wcBarb = featConSaveAdvFor(mkSandbox('WC Barb', 'DM', { class: 'barbarian', level: 5, feats: ['war-caster'], con: 14, dex: 16 })) === true;
-      var dsBarb = classFeatureSaveAdvFor(mkSandbox('DS Barb', 'DM', { class: 'barbarian', level: 5, feats: ['war-caster'], con: 14, dex: 16 }), 'dex') === true;
+      var wcYes = featConSaveAdvFor(mkSandbox('WC Yes', 'DM', { feats: ['war-caster'], con: 14 }));
+      var wcNo = featConSaveAdvFor(mkSandbox('WC No', 'DM', { feats: ['alert'], con: 14 }));
+      var wcBarb = featConSaveAdvFor(mkSandbox('WC Barb', 'DM', { class: 'barbarian', level: 5, feats: ['war-caster'], con: 14, dex: 16 }));
+      var dsBarb = classFeatureSaveAdvFor(mkSandbox('DS Barb', 'DM', { class: 'barbarian', level: 5, feats: ['war-caster'], con: 14, dex: 16 }), 'dex');
       add('Defense feat + War Caster gating',
         defAC === 16 && defNoAC === 15 && defUnarmAC === 15 && defDualAC === 15 &&
         wcYes === true && wcNo === false && wcBarb === true && dsBarb === true,
