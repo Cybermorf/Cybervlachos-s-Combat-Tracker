@@ -140,13 +140,26 @@ Static site. GitHub Pages serves the `main` branch.
   Roll20 (handout Markdown plus table JSON), and Foundry or Roll20 JSON
   imports back in. Roll20 has no character-create API, so its mapping is
   best-effort.
+- **Feat engine hooks live.** Great Weapon Fighting, Savage Attacker,
+  Heavy Armor Master, Dual Wielder, Sentinel, Polearm Master, and
+  Charger are no longer just declared: damage-dice feats reroll per the
+  rules, armor-conditional bonuses resolve at roll time, and the
+  reaction/economy feats gate turns and grant their riders. The
+  regression round walks each hook.
+- **Epic HP suggestions.** The Set HP modal offers "Suggest max from
+  classes": average hit dice + CON modifier per class level (Tough
+  included), handling multiclass mixes and epic levels past 20 where
+  the PHB table stops. Combatants without class levels simply disable
+  the suggestion.
+- **Per-class-level editing.** The combat detail panel shows a
+  Classes & Levels block (chips per class, total level, proficiency
+  bonus) with an editor modal: add or drop rows, pick a PHB class or
+  keep a custom name, set levels 1–60 and an optional subclass.
+  Applying rebuilds the combatant's classes, total level, primary
+  class, and proficiency bonus in one step.
 
 ### Remaining
 
-- Damage-dice feats (Great Weapon Fighting, Savage Attacker), the
-  armor-conditional hooks (Dual Wielder, Heavy Armor Master), and the
-  reaction/economy feats (Sentinel, Polearm Master, Charger) are declared
-  in the feat registry but not auto-applied yet; each still needs the
-  engine hook listed in the registry notes.
-- Multiclass epic hit-point scaling past the level-20 table, and UI for
-  editing per-class levels, are still to come.
+- Nothing structural left from the roadmap. The feat engine hooks,
+  epic hit-point scaling, and the per-class-level editor all shipped
+  (see Done); the regression round now walks 19 checks end to end.
