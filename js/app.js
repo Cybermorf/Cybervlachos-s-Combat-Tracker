@@ -281,7 +281,7 @@
           hp: cb.hp,
           hpMax: cb.hpMax,
           ac: cb.ac,
-          initiative: cb.initiative,
+          init: cb.init,
           hideHp: cb.hideHp,
           class: cb.class,
           level: cb.level
@@ -1740,7 +1740,12 @@ function requestMapVideoFromPeers() {
       if (!c) return;
       if (!c.combat) c.combat = { round: 1, turnIndex: 0, combatants: [], selectedIndex: 0 };
       if (!(c.combat.combatants || []).length && b.combatants.length) {
-        c.combat.combatants = b.combatants;
+        // Backups written before the init-key fix have no initiative data;
+        // default to 10 so restored rows sort and display sanely.
+        c.combat.combatants = b.combatants.map(cb => ({
+          ...cb,
+          init: cb.init != null ? cb.init : (cb.initiative != null ? cb.initiative : 10)
+        }));
         if (b.party) c.party = b.party;
         if (b.villains) c.villains = b.villains;
         if (b.combatMapMeta) {
@@ -14412,12 +14417,18 @@ const FEATURE_SECTION = {
     if (!c) return;
     const combat = getCombat(c);
     const i = combat.turnIndex || 0;
+    const row = combat.combatants[i];
+    if (!row) { combatNextTurn(); return; }
     if (i >= combat.combatants.length - 1) { combatNextTurn(); return; }
-    const [row] = combat.combatants.splice(i, 1);
-    combat.combatants.push(row);
-    // stay on same index (next person slides up)
-    save(); renderCombat();
-    toast(row.name + ' delayed');
+    // 5e Delay: finish this turn, then drop the combatant below everyone
+    // still acting this round. Moving the row without lowering its init
+    // let the next-turn re-sort undo the delay and reuse the old slot.
+    const later = combat.combatants.slice(i + 1).map(cb => cb.init || 0);
+    const floorInit = Math.min(...later) - 1;
+    row.init = Math.min(row.init || 0, floorInit);
+    try { appendSharedCombatLog('Delay: ' + (row.name || 'Combatant') + ' (init now ' + row.init + ')', { names: [row.name], ids: [row.id] }); } catch (e) {}
+    combatNextTurn();
+    toast(row.name + ' delayed to init ' + row.init);
   });
   $('#combat-save-enc-btn')?.addEventListener('click', () => {
     const c = getActive();
